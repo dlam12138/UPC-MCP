@@ -8,7 +8,7 @@
 [![Windows CI](https://github.com/dlam12138/UPC-MCP/actions/workflows/ci.yml/badge.svg)](https://github.com/dlam12138/UPC-MCP/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.12%2B-355e45)
 ![Tools](https://img.shields.io/badge/MCP_tools-25-708b46)
-[![License](https://img.shields.io/badge/license-MIT-708b46)](LICENSE)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--only-708b46)](LICENSE)
 
 [开始使用](#开始使用) · [让 Agent 配置](#让-agent-配置) · [功能范围](docs/FEATURES.md) · [完整配置指南](docs/CONFIGURATION.md) · [下载 Release](https://github.com/dlam12138/UPC-MCP/releases)
 
@@ -141,4 +141,4 @@ uv build
 | [更新日志](CHANGELOG.md) | 版本变更、升级迁移与已知限制 |
 | [第三方声明](THIRD_PARTY_NOTICES.md) | 协议参考、字体和依赖 |
 
-MIT License。界面字体按 SIL Open Font License 分发，详见第三方声明。学校页面和接口变更可能需要更新适配器。
+当前源码及其开发包采用 GNU Affero General Public License v3.0 only（AGPL-3.0-only）。推荐下载的原 v1.3 Release 工件适用[固定 v1.3 标签的 MIT 许可](https://github.com/dlam12138/UPC-MCP/blob/v1.3/LICENSE)。界面字体按 SIL Open Font License 分发，详见第三方声明。学校页面和接口变更可能需要更新适配器。
