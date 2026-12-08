@@ -2,6 +2,7 @@
 
 ## Unreleased — 2026-12-08
 
+- Clarified the current public skeleton and local settings scope separately from historical v1.3 capabilities, installation instructions, and business validation in README.
 - Added top-pinned competition, `AGPL-3.0-only` license compliance, copyright/attribution, and partial interface closed-sourcing declaration in `README.md`, `settings_assets/index.html`, and docs.
 - Switched license of current source to `AGPL-3.0-only` (`Copyright © UPCPocket 开发团队`); preserved historical `v1.3` Release artifact license and Git history.
 - Replaced school internal endpoints, CAS unified auth flows, signing keys, and protocol parsers (`auto_auth/cas`, `auto_auth/providers`, `card_balance`, `classrooms`, `electricity`, `library_seat`, `library_auth`, `shiguang`, `shiguang_auth`, `service_portal_protocol`, `timetable_protocol`, `timetable_auth`, `jhzf`, `auth`, `cdp`) with fail-closed stubs returning `interface_closed_source`. Preserved 25 MCP tool registrations, local input validation, settings UI, and local DPAPI stores.
