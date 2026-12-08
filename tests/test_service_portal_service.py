@@ -33,7 +33,7 @@ def session(account_hash="a" * 64, generation=1, state="stored"):
             ServicePortalCookie(
                 name="PHPSESSID",
                 value=SecretStr("synthetic"),
-                domain="service.upc.edu.cn",
+                domain="portal.example.test",
                 path="/",
                 secure=True,
                 http_only=True,
@@ -316,7 +316,7 @@ def test_cookie_transport_preserves_secure_path_expiry_and_host_only():
     from upc_mcp.service_portal_store import jar_from_cookies
 
     cookie = ServicePortalCookie(
-        name="synthetic", value="synthetic-private-cookie", domain="service.upc.edu.cn",
+        name="synthetic", value="synthetic-private-cookie", domain="portal.example.test",
         path="/site/", secure=True, http_only=True, host_only=True,
         expires_at=time.time() + 3600,
     )
@@ -327,13 +327,13 @@ def test_cookie_transport_preserves_secure_path_expiry_and_host_only():
     assert stored.expires == int(cookie.expires_at)
     with httpx.Client(cookies=jar, trust_env=False) as client:
         assert "synthetic=" in client.build_request(
-            "GET", "https://service.upc.edu.cn/site/my-task/todo"
+            "GET", "https://portal.example.test/site/my-task/todo"
         ).headers["cookie"]
         assert "cookie" not in client.build_request(
-            "GET", "http://service.upc.edu.cn/site/my-task/todo"
+            "GET", "http://portal.example.test/site/my-task/todo"
         ).headers
         assert "cookie" not in client.build_request(
-            "GET", "https://service.upc.edu.cn/other/path"
+            "GET", "https://portal.example.test/other/path"
         ).headers
 
 

@@ -27,7 +27,7 @@ class FakeCas:
         self.release = None
 
     def login_url(self, system):
-        return "https://cas.upc.edu.cn/cas/login"
+        return "https://sso.example.test/cas/login"
 
     def ticket(self, system, source="sso"):
         return CasTicket(system, "https://synthetic.invalid/?ticket=ST-test", 7, source)
@@ -45,7 +45,7 @@ class FakeCas:
             raise AutoAuthError(self.error, "Synthetic CAS failure")
         return CasRoundTrip(
             self.ticket(system, "password"),
-            [{"name": "CASTGC", "value": "synthetic-only", "domain": "cas.upc.edu.cn",
+            [{"name": "CASTGC", "value": "synthetic-only", "domain": "sso.example.test",
               "path": "/cas/", "secure": True, "hostOnly": True}],
             1,
         )

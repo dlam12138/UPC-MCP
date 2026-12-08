@@ -1,6 +1,5 @@
 # ruff: noqa: E501
 import asyncio
-import gzip
 import json
 import os
 import subprocess
@@ -21,7 +20,6 @@ from upc_mcp.shiguang_session import (
     RecoveryLock,
     ShiguangSession,
     ShiguangStore,
-    identity_hash_from_html,
     jar_from_cookies,
     protect,
 )
@@ -41,7 +39,7 @@ def session(cookies=None, state="stored"):
             Cookie(
                 name="SESSION",
                 value=SecretStr("synthetic-dekt-session"),
-                domain="dekt.upc.edu.cn",
+                domain="activity.example.test",
                 path="/",
                 http_only=True,
                 session=True,
@@ -49,7 +47,7 @@ def session(cookies=None, state="stored"):
             Cookie(
                 name="CASTGC",
                 value=SecretStr("synthetic-castgc"),
-                domain="cas.upc.edu.cn",
+                domain="sso.example.test",
                 path="/cas/",
                 http_only=True,
                 session=True,
@@ -83,14 +81,14 @@ def test_cookie_jar_preserves_secure_and_domain_boundaries():
         Cookie(
             name="SESSION",
             value=SecretStr("dekt-value"),
-            domain="dekt.upc.edu.cn",
+            domain="activity.example.test",
             path="/",
             secure=False,
         ),
         Cookie(
             name="CASTGC",
             value=SecretStr("cas-value"),
-            domain="cas.upc.edu.cn",
+            domain="sso.example.test",
             path="/cas/",
             secure=True,
         ),
@@ -101,10 +99,10 @@ def test_cookie_jar_preserves_secure_and_domain_boundaries():
         return httpx.Response(200, text=request.headers.get("cookie", ""))
 
     with httpx.Client(cookies=jar, transport=httpx.MockTransport(handler)) as client:
-        assert client.get("http://dekt.upc.edu.cn/").text == "SESSION=dekt-value"
-        assert "CASTGC" not in client.get("http://dekt.upc.edu.cn/").text
-        assert client.get("https://cas.upc.edu.cn/cas/login").text == "CASTGC=cas-value"
-        assert "SESSION" not in client.get("https://cas.upc.edu.cn/cas/login").text
+        assert client.get("http://activity.example.test/").text == "SESSION=dekt-value"
+        assert "CASTGC" not in client.get("http://activity.example.test/").text
+        assert client.get("https://sso.example.test/cas/login").text == "CASTGC=cas-value"
+        assert "SESSION" not in client.get("https://sso.example.test/cas/login").text
 
 
 def test_clear_rejects_late_finish(tmp_path):
@@ -150,7 +148,7 @@ def test_candidate_filters_artifact_cookies(tmp_path):
             {
                 "name": "SESSION",
                 "value": "synthetic-dekt",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/",
                 "httpOnly": True,
                 "secure": False,
@@ -159,7 +157,7 @@ def test_candidate_filters_artifact_cookies(tmp_path):
             {
                 "name": "CASTGC",
                 "value": "synthetic-cas",
-                "domain": "cas.upc.edu.cn",
+                "domain": "sso.example.test",
                 "path": "/cas/",
                 "httpOnly": True,
                 "secure": False,
@@ -168,7 +166,7 @@ def test_candidate_filters_artifact_cookies(tmp_path):
             {
                 "name": "HttpOnly",
                 "value": "",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/",
             },
         ],
@@ -187,7 +185,7 @@ def test_candidate_without_dekt_session_is_rejected(tmp_path):
             {
                 "name": "CASTGC",
                 "value": "synthetic-cas",
-                "domain": "cas.upc.edu.cn",
+                "domain": "sso.example.test",
                 "path": "/cas/",
             }
         ]
@@ -205,7 +203,7 @@ def test_malformed_candidate_cookie_is_invalid_input(tmp_path):
             {
                 "name": "SESSION",
                 "value": "synthetic-dekt",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/" + "x" * 300,
             }
         ]
@@ -216,160 +214,10 @@ def test_malformed_candidate_cookie_is_invalid_input(tmp_path):
     assert caught.value.code == "invalid_input"
 
 
-def cas_handler(callback_status=200, gzip_callback=False, seen=None):
-    seen = seen if seen is not None else {}
-
-    def handler(request):
-        host = request.url.host
-        path = request.url.path
-        if host == "dekt.upc.edu.cn" and path == "/caslogin.jsp" and "ticket" not in request.url.params:
-            return httpx.Response(
-                302,
-                headers={
-                    "location": "https://cas.upc.edu.cn/cas/login?service=x",
-                    "set-cookie": "SESSION=anonymous; Path=/; HttpOnly",
-                },
-            )
-        if host == "cas.upc.edu.cn" and path == "/cas/login":
-            return httpx.Response(
-                302,
-                headers={"location": "http://dekt.upc.edu.cn/caslogin.jsp?ticket=ST-new"},
-            )
-        if host == "dekt.upc.edu.cn" and path == "/caslogin.jsp" and "ticket" in request.url.params:
-            if callback_status == 500:
-                return httpx.Response(
-                    500,
-                    text="synthetic callback error",
-                    headers={"set-cookie": "SESSION=recovered; Path=/; HttpOnly"},
-                )
-            html = (
-                '<html><body><script>var pcRedirectUrl = '
-                '"/sysmng/login!loginByUserNoForCas.action?userName=opaque";</script></body></html>'
-            )
-            if gzip_callback:
-                body = gzip.compress(html.encode("utf-8"))
-                return httpx.Response(
-                    200,
-                    content=body,
-                    headers={
-                        "content-type": "text/html;charset=UTF-8",
-                        "content-encoding": "gzip",
-                        "content-length": str(len(body)),
-                    },
-                )
-            return httpx.Response(200, text=html)
-        if host == "dekt.upc.edu.cn" and path == "/sysmng/login!loginByUserNoForCas.action":
-            seen["second_stage"] = True
-            return httpx.Response(
-                302,
-                headers={
-                    "location": "http://dekt.upc.edu.cn/web/index.html",
-                    "set-cookie": "SESSION=recovered; Path=/; HttpOnly",
-                },
-            )
-        if host == "dekt.upc.edu.cn" and path == "/web/index.html":
-            return httpx.Response(200, text="<html>ok</html>")
-        if host == "dekt.upc.edu.cn" and path.endswith("jumpActvCampListPageForWeb.action"):
-            return httpx.Response(
-                200,
-                text=LIST_HTML,
-                headers={"content-type": "text/html;charset=UTF-8"},
-            )
-        return httpx.Response(404)
-
-    return handler
-
-
-def test_auth_recovery_follows_second_stage():
-    candidate = session()
-    recovered = ShiguangAuth(transport=httpx.MockTransport(cas_handler())).recover(candidate)
-    assert recovered.state == "stored"
-    assert recovered.source == "cas_sso_recovery"
-    assert recovered.has_cas_sso()
-    assert recovered.has_dekt_session()
-    assert recovered.identity_verified is False
-
-
-def test_auth_callback_500_still_verifies_business_read():
-    candidate = session()
-    recovered = ShiguangAuth(transport=httpx.MockTransport(cas_handler(500))).recover(candidate)
-    assert recovered.has_dekt_session()
-
-
-def test_auth_recovery_handles_gzip_transition_page():
-    seen = {}
-    candidate = session()
-    recovered = ShiguangAuth(
-        transport=httpx.MockTransport(cas_handler(gzip_callback=True, seen=seen))
-    ).recover(candidate)
-    assert recovered.has_dekt_session()
-    assert seen.get("second_stage") is True
-
-
-def identity_handler(value: str):
-    html = LIST_HTML.replace(
-        '<div class="active_2_list">',
-        f'<input name="currId" value="{value}"><div class="active_2_list">',
-    )
-    base = cas_handler()
-
-    def handler(request):
-        if request.url.host == "dekt.upc.edu.cn" and request.url.path.endswith(
-            "jumpActvCampListPageForWeb.action"
-        ):
-            return httpx.Response(
-                200,
-                text=html,
-                headers={"content-type": "text/html;charset=UTF-8"},
-            )
-        return base(request)
-
-    return handler
-
-
-def test_identity_is_not_promoted_without_existing_verified_binding():
-    candidate = session()
-    candidate.identity_hash = None
-    candidate.identity_verified = False
-    recovered = ShiguangAuth(
-        transport=httpx.MockTransport(identity_handler("page-value"))
-    ).recover(candidate)
-    assert recovered.identity_verified is False
-
-
-def test_identity_mismatch_rejects_recovery():
-    candidate = session()
-    candidate.identity_hash = "0" * 64
-    candidate.identity_verified = True
+def test_shiguang_auth_recovery_fails_closed():
     with pytest.raises(ShiguangError) as caught:
-        ShiguangAuth(transport=httpx.MockTransport(identity_handler("page-value"))).recover(
-            candidate
-        )
-    assert caught.value.code == "auth_required"
-
-
-def test_identity_match_preserves_verified_binding():
-    candidate = session()
-    candidate.identity_hash = identity_hash_from_html(
-        '<input name="currId" value="page-value">'
-    )
-    candidate.identity_verified = True
-    recovered = ShiguangAuth(
-        transport=httpx.MockTransport(identity_handler("page-value"))
-    ).recover(candidate)
-    assert recovered.identity_verified is True
-    assert recovered.identity_hash == candidate.identity_hash
-
-
-def test_auth_cas_login_page_stops_without_session():
-    def handler(request):
-        if request.url.host == "dekt.upc.edu.cn":
-            return httpx.Response(302, headers={"location": "https://cas.upc.edu.cn/cas/login?service=x"})
-        return httpx.Response(200, text='<html><form id="loginForm"></form></html>')
-
-    with pytest.raises(ShiguangError) as caught:
-        ShiguangAuth(transport=httpx.MockTransport(handler)).recover(session())
-    assert caught.value.code == "auth_required"
+        ShiguangAuth().recover(session())
+    assert caught.value.code == "interface_closed_source"
 
 
 class FakeAuth:
@@ -1015,7 +863,7 @@ def test_adopt_candidate_verifies_before_writing(tmp_path):
             {
                 "name": "SESSION",
                 "value": "synthetic-dekt",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/",
                 "httpOnly": True,
                 "session": True,
@@ -1043,7 +891,7 @@ def test_adopt_failure_does_not_write(tmp_path):
             {
                 "name": "SESSION",
                 "value": "synthetic-dekt",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/",
                 "httpOnly": True,
                 "session": True,
@@ -1069,7 +917,7 @@ def test_adopt_refuses_existing_binding(tmp_path):
             {
                 "name": "SESSION",
                 "value": "synthetic-new",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/",
                 "httpOnly": True,
                 "session": True,
@@ -1094,7 +942,7 @@ def test_adopt_clear_during_verification_does_not_resurrect(tmp_path):
             {
                 "name": "SESSION",
                 "value": "synthetic-dekt",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/",
                 "httpOnly": True,
                 "session": True,
@@ -1122,7 +970,7 @@ def test_adopt_rebind_during_verification_does_not_overwrite(tmp_path):
             {
                 "name": "SESSION",
                 "value": "synthetic-dekt",
-                "domain": "dekt.upc.edu.cn",
+                "domain": "activity.example.test",
                 "path": "/",
                 "httpOnly": True,
                 "session": True,

@@ -14,6 +14,7 @@ from typing import Literal
 
 from .card_balance import CardBalanceClient, CardBalanceError, CardBalanceSnapshot, valid_student_id
 from .card_balance_profile import CardBalanceProfile, CardBalanceStore, now
+from .errors import CLOSED_SOURCE_CODE, CLOSED_SOURCE_MESSAGE
 
 
 class CardBalanceService:
@@ -52,7 +53,9 @@ class CardBalanceService:
                     "invalid_student_id", "已保存的学校账号不是有效学号，请更新本地账号。"
                 )
             return student_id, binding
-        except AutoAuthError:
+        except AutoAuthError as error:
+            if error.code == CLOSED_SOURCE_CODE:
+                raise CardBalanceError(CLOSED_SOURCE_CODE, CLOSED_SOURCE_MESSAGE) from None
             raise CardBalanceError(
                 "local_error", "无法读取本机统一账号，请检查本地设置。"
             ) from None

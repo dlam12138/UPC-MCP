@@ -1,4 +1,4 @@
-"""Independent DPAPI session storage for e站通 (service.upc.edu.cn).
+"""Independent DPAPI session storage for e站通.
 
 This module never imports or reads Shiguang, timetable, library or research
 session files. It keeps its own file, generation, lock and DPAPI description.
@@ -22,7 +22,7 @@ from uuid import uuid4
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
-from .service_portal_protocol import SERVICE_HOST, ServicePortalError
+from .service_portal_protocol import ServicePortalError
 
 MAX_SESSION_BYTES = 256 * 1024
 MAX_GENERATION_BYTES = 64
@@ -104,9 +104,11 @@ class ServicePortalCookie(BaseModel):
     @classmethod
     def _domain(cls, value: str) -> str:
         domain = value.strip().lower().lstrip(".")
-        if domain != SERVICE_HOST:
-            raise ValueError("cookie domain must be exactly service.upc.edu.cn")
-        return SERVICE_HOST
+        if not domain or len(domain) > 253 or "." not in domain or any(
+            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in domain
+        ):
+            raise ValueError("invalid cookie domain")
+        return domain
 
     @field_validator("path")
     @classmethod

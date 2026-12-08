@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from .auto_auth.errors import AutoAuthError
 from .auto_auth.locks import FileLock
+from .errors import CLOSED_SOURCE_CODE, CLOSED_SOURCE_MESSAGE
 from .service_portal_protocol import (
     MAX_PAGE,
     MAX_PAGE_SIZE,
@@ -91,6 +92,8 @@ class ServicePortalService:
     @staticmethod
     def _map_auto(error: AutoAuthError) -> ServicePortalError:
         code = error.code
+        if code == CLOSED_SOURCE_CODE:
+            return ServicePortalError(CLOSED_SOURCE_CODE, CLOSED_SOURCE_MESSAGE)
         details: dict[str, Any] = {}
         if code in {
             "credential_missing",

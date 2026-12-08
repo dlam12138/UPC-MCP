@@ -19,7 +19,7 @@ def cookie(name: str = "eai-sess", value: str = "synthetic-session") -> Timetabl
     return TimetableCookie(
         name=name,
         value=SecretStr(value),
-        domain="app.upc.edu.cn",
+        domain="portal.example.test",
         path="/",
         secure=True,
         http_only=True,
@@ -45,7 +45,7 @@ def test_dpapi_store_paths_cookie_scope_and_public_summary(tmp_path):
     assert (tmp_path / "timetable-session.lock").exists()
     assert (tmp_path / "timetable-generation").exists()
     assert loaded is not None
-    assert loaded.cookies[0].domain == "app.upc.edu.cn"
+    assert loaded.cookies[0].domain == "portal.example.test"
     assert loaded.cookies[0].path == "/"
     assert loaded.cookies[0].secure is True
     assert loaded.cookies[0].http_only is True
@@ -156,12 +156,12 @@ def test_session_rejects_duplicate_cookie_names():
         TimetableSession(cookies=[cookie(), cookie()], state="stored")
 
 
-def test_cookie_domain_is_limited_to_upc():
+def test_cookie_domain_rejects_invalid_hosts():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError):
         TimetableCookie(
             name="eai-sess",
             value=SecretStr("x"),
-            domain="example.com",
+            domain="invalid",
         )

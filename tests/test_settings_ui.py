@@ -1,5 +1,6 @@
 """Actual loopback HTTP and DPAPI, using only synthetic local credentials."""
 
+import re
 import threading
 from contextlib import contextmanager
 
@@ -59,7 +60,12 @@ def test_ui_static_assets_and_status_make_no_school_request(site):
         assert page.status_code == 200
         assert page.headers["cache-control"] == "no-store"
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
-        assert "https://" not in page.text
+        assert "Copyright © UPCPocket 开发团队" in page.text
+        assert "https://github.com/dlam12138/UPCPocket" in page.text
+        assert "https://github.com/dlam12138/UPC-MCP" in page.text
+        assert "AGPL-3.0" in page.text
+        # External resources remain disallowed; only static attribution links point to GitHub.
+        assert not re.findall(r"""<(?:script|link|img)[^>]+https://""", page.text, re.IGNORECASE)
         for asset in ("settings.js", "settings.css", "body.ttf", "title.ttf"):
             assert client.get("/assets/" + asset).status_code == 200
         assert client.get("/api/status").status_code == 401

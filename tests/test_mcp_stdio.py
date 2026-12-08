@@ -363,8 +363,10 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
             assert settings["args"][-1] == "settings"
             assert settings["loopback_only"] is True
             assert not capabilities.is_error
+            assert capabilities.structured_content["license"] == "AGPL-3.0-only"
+            assert capabilities.structured_content["interface_status"] == "closed_source"
             assert capabilities.structured_content["capabilities"]["card_transactions"] == "retired"
-            assert capabilities.structured_content["capabilities"]["power"] == "implemented"
+            assert capabilities.structured_content["capabilities"]["power"] == "closed_source"
             assert (
                 capabilities.structured_content["capabilities"]["power_campus"]
                 == "唐岛湾"
@@ -384,7 +386,7 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
             )
             assert (
                 capabilities.structured_content["authentication_by_system"]["power"]
-                == "none_public_form"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content[
@@ -394,31 +396,31 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
             )
             assert "upc_power_buildings" in capabilities.structured_content["read_only_tools"]
             assert "upc_power_remaining" in capabilities.structured_content["read_only_tools"]
-            assert capabilities.structured_content["capabilities"]["classrooms"] == "implemented"
+            assert capabilities.structured_content["capabilities"]["classrooms"] == "closed_source"
             assert (
                 capabilities.structured_content["capabilities"]["classrooms_overview"]
-                == "directory_only"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"][
                     "classrooms_occupancy_source"
                 ]
-                == "detail_only"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"][
                     "classrooms_search_all_occupancy"
                 ]
-                == "ignored"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"]["classrooms_conflicts"]
                 == "none"
             )
-            assert capabilities.structured_content["capabilities"]["library"] == "implemented"
+            assert capabilities.structured_content["capabilities"]["library"] == "closed_source"
             assert (
                 capabilities.structured_content["capabilities"]["library_booking"]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"]["library_cancel"]
@@ -434,15 +436,15 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
             )
             assert (
                 capabilities.structured_content["capabilities"]["timetable"]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"]["timetable_terms"]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"]["timetable_week"]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"]["timetable_semester"]
@@ -450,11 +452,11 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
             )
             assert (
                 capabilities.structured_content["authentication_by_system"]["timetable"]
-                == "local_dpapi_business_cookie_or_unified_cas_auto_auth"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["authentication_by_system"]["classrooms"]
-                == "none_public_query"
+                == "closed_source"
             )
             assert "upc_free_classrooms" in capabilities.structured_content["read_only_tools"]
             assert "upc_library_filters" in capabilities.structured_content["read_only_tools"]
@@ -481,7 +483,7 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
                 capabilities.structured_content["capabilities"][
                     "service_portal_search_scope"
                 ]
-                == "saved_identity_catalog_or_explicit_public_catalog"
+                == "closed_source"
             )
             assert "upc_library_book" in capabilities.structured_content["write_tools"]
             assert capabilities.structured_content["read_only"] is False
@@ -494,7 +496,7 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
                 capabilities.structured_content["capabilities"][
                     "shiguang_register_activity"
                 ]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["interactions"]["checkin"]
@@ -505,30 +507,30 @@ def test_real_stdio_discovery_and_structured_auth_error(tmp_path, mode):
                 capabilities.structured_content["automatic_session_refresh_by_system"][
                     "library"
                 ]
-                == "auto_auth_after_auth_expiry"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["automatic_session_refresh_by_system"][
                     "timetable"
                 ]
-                == "auto_auth_after_10013"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["credential_login"]["timetable"]
-                == "implemented"
+                == "closed_source"
             )
             assert capabilities.structured_content["timetable_identity_verified"] is False
             assert (
                 capabilities.structured_content["capabilities"]["shiguang_credits"]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"]["shiguang_report_card"]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["automatic_session_refresh_by_system"]["shiguang"]
-                == "conditional_cas_sso_or_auto_auth"
+                == "closed_source"
             )
 
     asyncio.run(scenario())

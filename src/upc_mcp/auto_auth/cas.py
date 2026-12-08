@@ -1,40 +1,41 @@
-"""Password CAS login, SSO probe, tickets and the local CAS checkpoint.
-
-Only ``https://cas.upc.edu.cn`` ever receives the password. A ticket is
-single-use, memory-only during a service callback and never logged. The CAS
-checkpoint is DPAPI-protected and bound to the credential generation/account.
-"""
+"""Unified CAS session storage with fail-closed closed-source auth stubs."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-import re
 import tempfile
 import time
 from dataclasses import dataclass, field
-from html.parser import HTMLParser
 from http.cookiejar import Cookie, CookieJar
 from pathlib import Path
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from typing import NoReturn
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
+from ..errors import CLOSED_SOURCE_CODE, CLOSED_SOURCE_MESSAGE
 from .credentials import Binding, Credential, _protect, _restrict, _unprotect
 from .errors import AutoAuthError
 from .locks import FileLock
 
-CAS_HOST = "cas.upc.edu.cn"
-CAS_LOGIN = "https://cas.upc.edu.cn/cas/login"
-UA = (
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36 Edg/156.0.0.0"
-)
-MAX_CAS_BYTES = 1_000_000
 MAX_CAS_COOKIES = 256
 MAX_CHECKPOINT_BYTES = 64 * 1024
 MAX_CHECKPOINT_META_BYTES = 8 * 1024
+
+
+def _closed_source() -> NoReturn:
+    raise AutoAuthError(CLOSED_SOURCE_CODE, CLOSED_SOURCE_MESSAGE)
+
+
+def _safe_domain(domain: object) -> bool:
+    if not isinstance(domain, str):
+        return False
+    cleaned = domain.strip().lstrip(".").lower()
+    if not cleaned or len(cleaned) > 253 or "." not in cleaned:
+        return False
+    return not any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in cleaned)
 
 
 def _validate_cas_cookies(cookies: object) -> list[dict]:
@@ -49,10 +50,7 @@ def _validate_cas_cookies(cookies: object) -> list[dict]:
                 raise ValueError
             if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
                 raise ValueError
-        if (
-            not isinstance(item.get("domain"), str)
-            or item["domain"].lstrip(".") != CAS_HOST
-        ):
+        if not _safe_domain(item.get("domain")):
             raise ValueError
         if not item["path"].startswith("/"):
             raise ValueError
@@ -65,45 +63,6 @@ def _validate_cas_cookies(cookies: object) -> list[dict]:
         if expires is not None and (type(expires) is not int or expires <= 0):
             raise ValueError
     return cookies
-
-SERVICES = {
-    "shiguang": "http://dekt.upc.edu.cn/caslogin.jsp",
-    "timetable": (
-        "https://app.upc.edu.cn/a_upc/api/cas/login"
-        "?redirect=https%3A%2F%2Fapp.upc.edu.cn%2Fsite%2Fweekschedule%2Findex"
-    ),
-    "library": (
-        "https://libspace.upc.edu.cn/remote/static/casAuth/"
-        "getServiceByVerifyTicket/casLogin"
-    ),
-    "service_portal": (
-        "https://service.upc.edu.cn/site/login/cas-login"
-        "?redirect_url=https%3A%2F%2Fservice.upc.edu.cn%2Fv2%2Fsite%2Findex"
-    ),
-}
-SERVICE_RULES = {
-    "shiguang": {"host": "dekt.upc.edu.cn", "scheme": "http", "path": "/caslogin.jsp"},
-    "timetable": {
-        "host": "app.upc.edu.cn",
-        "scheme": "https",
-        "path": "/a_upc/api/cas/login",
-    },
-    "library": {
-        "host": "libspace.upc.edu.cn",
-        "scheme": "https",
-        "path": "/remote/static/casAuth/getServiceByVerifyTicket/casLogin",
-    },
-    "service_portal": {
-        "host": "service.upc.edu.cn",
-        "scheme": "https",
-        "path": "/site/login/cas-login",
-    },
-}
-SERVICE_PORTAL_REDIRECT = "https://service.upc.edu.cn/v2/site/index"
-LIBRARY_ENTRY = (
-    "https://libspace.upc.edu.cn/remote/static/sso/login"
-    "?redirectUrl=https%3A%2F%2Flibspace.upc.edu.cn%2Flibseat%2F%23%2Flogin"
-)
 
 
 @dataclass
@@ -157,576 +116,102 @@ class CasRoundTrip:
     elapsed_ms: int
 
 
-class _FormParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.forms: list[dict] = []
-        self._current: dict | None = None
-        self._in_error = False
-        self._error_depth = 0
-        self._error_parts: list[str] = []
-        self._captcha_visible = False
-
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
-        if tag == "form":
-            self._current = {
-                "action": attrs.get("action"),
-                "fields": {},
-                "has_password": False,
-            }
-            self.forms.append(self._current)
-        elif tag in {"input", "button"} and self._current is not None:
-            name = attrs.get("name")
-            if name:
-                self._current["fields"].setdefault(name, attrs.get("value") or "")
-                if (attrs.get("type") or "").lower() == "password":
-                    self._current["has_password"] = True
-        elif tag == "div" and (attrs.get("id") or "") == "errorDiv":
-            self._in_error = True
-            self._error_depth = 1
-        elif tag == "div" and self._in_error:
-            self._error_depth += 1
-        elif tag == "div" and (attrs.get("id") or "") == "captchaParent":
-            style = (attrs.get("style") or "").replace(" ", "").lower()
-            self._captcha_visible = "display:block" in style
-
-    def handle_endtag(self, tag):
-        if tag == "form":
-            self._current = None
-        if tag == "div" and self._in_error:
-            self._error_depth -= 1
-            if self._error_depth <= 0:
-                self._in_error = False
-
-    def handle_data(self, data):
-        if self._in_error:
-            self._error_parts.append(data)
-
-
 def parse_login_form(page: str, page_url: str) -> CasForm:
-    parser = _FormParser()
-    parser.feed(page)
-    form = next(
-        (item for item in parser.forms if item["has_password"]),
-        parser.forms[0] if parser.forms else None,
-    )
-    if form is None:
-        return CasForm(
-            action=page_url,
-            fields={},
-            captcha_required=False,
-            error_text=" ".join(parser._error_parts).strip() or None,
-            has_password=False,
-            has_sms_or_qr=(
-                "username_smstoken" in page or "扫码登录" in page or "验证码登录" in page
-            ),
-        )
-    fields = dict(form["fields"])
-    captcha_required = bool(
-        parser._captcha_visible
-        or re.search(r"config\.captcha\s*=", page)
-        or "captcha" in fields
-    )
-    return CasForm(
-        action=form.get("action") or page_url,
-        fields=fields,
-        captcha_required=captcha_required,
-        error_text=" ".join(parser._error_parts).strip() or None,
-        has_password=bool(form["has_password"]),
-        has_sms_or_qr=(
-            "username_smstoken" in page or "扫码登录" in page or "验证码登录" in page
-        ),
-    )
+    _closed_source()
 
 
 def classify_login_page(form: CasForm) -> str:
-    text = (form.error_text or "").strip()
-    if any(token in text for token in ("用户名或密码错误", "认证信息无效", "密码错误")):
-        return "cas_invalid_credentials"
-    if "验证码" in text or form.captcha_required:
-        return "cas_captcha_required"
-    if not form.has_password:
-        if form.has_sms_or_qr:
-            return "cas_second_factor_required"
-        return "cas_login_page_unrecognized"
-    if text:
-        return "cas_login_rejected"
-    return "cas_login_page"
+    _closed_source()
 
 
 def cookies_from_client(client: httpx.Client) -> list[dict]:
-    result: list[dict] = []
-    for raw in client.cookies.jar:
-        if not raw.name or not raw.value:
-            continue
-        result.append(
-            {
-                "name": raw.name,
-                "value": raw.value,
-                "domain": (raw.domain or "").lstrip("."),
-                "path": raw.path or "/",
-                "secure": bool(raw.secure),
-                "http_only": bool(
-                    raw.has_nonstandard_attr("HttpOnly")
-                    or raw.has_nonstandard_attr("httponly")
-                ),
-                "expires": raw.expires if raw.expires and raw.expires > 0 else None,
-                "host_only": not bool(raw.domain_specified),
-            }
-        )
-        if len(result) > MAX_CAS_COOKIES:
-            raise AutoAuthError("cas_cookie_limit", "CAS 返回的 Cookie 数量超过本地限制。")
-    return result
+    items = []
+    for cookie in client.cookies.jar:
+        items.append({
+            "name": cookie.name,
+            "value": cookie.value or "",
+            "domain": cookie.domain,
+            "path": cookie.path or "/",
+            "secure": bool(cookie.secure),
+            "expires": cookie.expires,
+        })
+    return items
 
 
 def jar_from_cookies(
-    cookies: list[dict], *, domains: set[str] | None = None
+    cookies: list[dict], *, allowed_domains: set[str] | None = None
 ) -> httpx.Cookies:
     jar = CookieJar()
-    for c in cookies:
-        if not isinstance(c, dict):
+    for item in cookies:
+        domain = str(item.get("domain", "")).lstrip(".").lower()
+        if allowed_domains is not None and domain not in allowed_domains:
             continue
-        domain = str(c.get("domain") or "").lstrip(".")
-        if domains is not None and domain not in domains:
-            continue
-        value = c.get("value")
-        name = c.get("name")
-        if not isinstance(name, str) or not name or not isinstance(value, str) or not value:
-            continue
-        try:
-            jar.set_cookie(
-                Cookie(
-                    version=0,
-                    name=name,
-                    value=value,
-                    port=None,
-                    port_specified=False,
-                    domain=str(c.get("domain") or domain),
-                    domain_specified=not bool(c.get("host_only", False)),
-                    domain_initial_dot=str(c.get("domain") or "").startswith("."),
-                    path=c.get("path") or "/",
-                    path_specified=True,
-                    secure=bool(c.get("secure")),
-                    expires=c.get("expires") if isinstance(c.get("expires"), int) else None,
-                    discard=bool(c.get("expires") is None),
-                    comment=None,
-                    comment_url=None,
-                    rest={"HttpOnly": None} if c.get("http_only") else {},
-                    rfc2109=False,
-                )
-            )
-        except (ValueError, TypeError):
-            continue
-    out = httpx.Cookies()
-    out.jar = jar
-    return out
-
-
-def _ticket_from_location(location: str, system: str, source: str) -> CasTicket:
-    rule = SERVICE_RULES[system]
-    parts = urlsplit(location)
-    if (
-        parts.hostname != rule["host"]
-        or parts.scheme != rule["scheme"]
-        or parts.path != rule["path"]
-        or parts.port not in (None, 443 if parts.scheme == "https" else 80)
-        or parts.username
-        or parts.password
-        or parts.fragment
-    ):
-        raise AutoAuthError(
-            "cas_unexpected_redirect",
-            "CAS 返回了非预期的业务回调地址；未跟随。",
-            action="auto_auth_unlock",
-        )
-    query = parse_qs(parts.query, keep_blank_values=True)
-    allowed = {"ticket", "redirect", "from"} if system == "timetable" else {"ticket"}
-    if system == "service_portal":
-        allowed = {"ticket", "redirect_url"}
-    if set(query) - allowed or any(len(values) != 1 for values in query.values()):
-        raise AutoAuthError("cas_unexpected_redirect", "CAS 回调参数不在允许范围。")
-    if system == "timetable" and (
-        query.get("redirect") not in (None, ["https://app.upc.edu.cn/site/weekschedule/index"])
-        or query.get("from") not in (None, ["wap"])
-    ):
-        raise AutoAuthError("cas_unexpected_redirect", "课表回调重定向目标不在允许范围。")
-    if system == "service_portal" and query.get("redirect_url") != [
-        SERVICE_PORTAL_REDIRECT
-    ]:
-        raise AutoAuthError("cas_unexpected_redirect", "e站通回调重定向目标不在允许范围。")
-    ticket = query.get("ticket", [""])[0]
-    if not ticket.startswith("ST-") or not 8 <= len(ticket) <= 4096:
-        raise AutoAuthError("cas_ticket_missing", "CAS 响应没有可用的单次票据。")
-    return CasTicket(
-        system=system, url=location, ticket_len=len(ticket), source=source
-    )
+        jar.set_cookie(Cookie(
+            version=0,
+            name=item["name"],
+            value=item["value"],
+            port=None,
+            port_specified=False,
+            domain=item["domain"],
+            domain_specified=True,
+            domain_initial_dot=str(item["domain"]).startswith("."),
+            path=item.get("path") or "/",
+            path_specified=True,
+            secure=bool(item.get("secure", False)),
+            expires=item.get("expires"),
+            discard=item.get("expires") is None,
+            comment=None,
+            comment_url=None,
+            rest={"HttpOnly": None} if item.get("http_only") else {},
+            rfc2109=False,
+        ))
+    wrapped = httpx.Cookies()
+    wrapped.jar = jar
+    return wrapped
 
 
 def validate_cas_url(url: str, system: str) -> str:
-    """Check the exact CAS origin/path and registered per-system service."""
-    try:
-        parts = urlsplit(url)
-        if (
-            parts.scheme != "https" or parts.hostname != CAS_HOST
-            or parts.port not in (None, 443) or parts.username or parts.password
-            or parts.path != "/cas/login" or parts.fragment
-        ):
-            raise ValueError
-        query = parse_qs(parts.query, keep_blank_values=True)
-        if (
-            set(query) - {"service", "from", "noAutoRedirect"}
-            or any(len(values) != 1 for values in query.values())
-            or query.get("from") not in (None, ["wap"])
-            or query.get("noAutoRedirect") not in (None, ["1"])
-        ):
-            raise ValueError
-        service = urlsplit(query.get("service", [""])[0])
-        rule = SERVICE_RULES[system]
-        if (
-            service.scheme != rule["scheme"] or service.hostname != rule["host"]
-            or service.path != rule["path"] or service.username or service.password
-            or service.port not in (None, 443 if service.scheme == "https" else 80)
-            or service.fragment
-        ):
-            raise ValueError
-        target = parse_qs(service.query, keep_blank_values=True)
-        if system == "timetable":
-            if target != {"redirect": ["https://app.upc.edu.cn/site/weekschedule/index"]}:
-                raise ValueError
-        elif system == "service_portal":
-            if target != {"redirect_url": [SERVICE_PORTAL_REDIRECT]}:
-                raise ValueError
-        elif target:
-            raise ValueError
-    except (ValueError, KeyError):
-        raise AutoAuthError(
-            "cas_unexpected_redirect", "CAS 地址或系统 service 不在允许范围。"
-        ) from None
-    return url
+    _closed_source()
 
 
 def bounded_request(
-    http: httpx.Client, method: str, url: str, *, limit: int = MAX_CAS_BYTES,
-    error_prefix: str = "cas", **kwargs,
+    client: httpx.Client, method: str, url: str, **kwargs
 ) -> httpx.Response:
-    """Read at most the configured decompressed size, preserving cookie handling."""
-    with http.stream(method, url, **kwargs) as response:
-        content = bytearray()
-        for chunk in response.iter_bytes():
-            if len(content) + len(chunk) > limit:
-                raise AutoAuthError(
-                    f"{error_prefix}_response_too_large", "认证响应超过本地大小限制。"
-                )
-            content.extend(chunk)
-        headers = response.headers.copy()
-        for name in ("content-encoding", "content-length", "transfer-encoding"):
-            headers.pop(name, None)
-        return httpx.Response(
-            response.status_code, headers=headers, content=bytes(content), request=response.request
-        )
+    _closed_source()
 
 
 def prepare_library_entry(
     transport: httpx.BaseTransport | None = None,
 ) -> tuple[str, list[dict]]:
-    """Bootstrap the library JSESSIONID and return its exact CAS URL."""
-    kwargs = {
-        "follow_redirects": False,
-        "timeout": httpx.Timeout(20.0, connect=10.0),
-        "trust_env": False,
-        "headers": {"User-Agent": UA, "Accept-Language": "zh-CN,zh;q=0.9"},
-    }
-    if transport is not None:
-        kwargs["transport"] = transport
-    with httpx.Client(**kwargs) as client:
-        try:
-            response = bounded_request(client, "GET", LIBRARY_ENTRY, error_prefix="service")
-        except httpx.TimeoutException:
-            raise AutoAuthError(
-                "service_timeout", "图书馆 SSO 入口请求超时。", details={"retryable": True}
-            ) from None
-        except httpx.HTTPError:
-            raise AutoAuthError(
-                "service_network_error",
-                "图书馆 SSO 入口网络请求失败。",
-                details={"retryable": True},
-            ) from None
-        if response.status_code not in {301, 302, 303, 307, 308}:
-            raise AutoAuthError("service_unexpected_redirect", "图书馆 SSO 入口未返回跳转。")
-        location = str(response.headers.get("location", ""))
-        parts = urlsplit(location)
-        if (
-            parts.scheme != "https"
-            or parts.hostname != CAS_HOST
-            or parts.path != "/cas/login"
-        ):
-            raise AutoAuthError(
-                "service_unexpected_redirect", "图书馆 SSO 入口未指向官方 CAS。"
-            )
-        validate_cas_url(location, "library")
-        return location, cookies_from_client(client)
+    _closed_source()
 
 
 class CasAuth:
-    def __init__(
-        self,
-        *,
-        transport: httpx.BaseTransport | None = None,
-        timeout: httpx.Timeout | None = None,
-    ):
-        self.transport = transport
-        self.timeout = timeout or httpx.Timeout(20.0, connect=10.0)
+    """Fail-closed placeholder for closed-sourced CAS authentication."""
 
-    def _client(self, cookies: httpx.Cookies | None = None) -> httpx.Client:
-        kwargs = {
-            "cookies": cookies if cookies is not None else httpx.Cookies(),
-            "follow_redirects": False,
-            "timeout": self.timeout,
-            "trust_env": False,
-            "headers": {
-                "User-Agent": UA,
-                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                "Accept-Language": "zh-CN,zh;q=0.9",
-            },
-        }
-        if self.transport is not None:
-            kwargs["transport"] = self.transport
-        return httpx.Client(**kwargs)
+    def __init__(self, transport: httpx.BaseTransport | None = None, timeout: float = 10.0):
+        self.transport = transport
+        self.timeout = timeout
 
     @staticmethod
     def login_url(system: str) -> str:
-        service = SERVICES[system]
-        if system == "timetable":
-            # Exact deployed shape: service is not encoded and from=wap /
-            # noAutoRedirect are outer CAS query parameters. Encoding from=wap
-            # into service makes the app reject the ticket.
-            return f"{CAS_LOGIN}?service={service}&from=wap&noAutoRedirect=1"
-        return CAS_LOGIN + "?" + urlencode({"service": service}, quote_via=quote)
+        _closed_source()
 
     def get_ticket_at(
-        self,
-        cas_url: str,
-        system: str,
-        cas_cookies: list[dict],
-        *,
-        source: str = "sso",
+        self, cas_url: str, system: str, cas_cookies: list[dict]
     ) -> CasTicket | None:
-        parts = urlsplit(cas_url)
-        if (
-            parts.scheme != "https"
-            or parts.hostname != CAS_HOST
-            or parts.port not in (None, 443)
-            or parts.username
-            or parts.password
-            or parts.path != "/cas/login"
-        ):
-            raise AutoAuthError("cas_unexpected_redirect", "CAS 入口不是官方 HTTPS 地址。")
-        validate_cas_url(cas_url, system)
-        jar = jar_from_cookies(cas_cookies, domains={CAS_HOST})
-        with self._client(jar) as client:
-            try:
-                response = bounded_request(client, "GET", cas_url)
-            except httpx.TimeoutException:
-                raise AutoAuthError(
-                    "cas_network_error", "CAS 请求超时。", details={"retryable": True}
-                ) from None
-            except httpx.ConnectError as exc:
-                text = str(exc).lower()
-                if "ssl" in text or "certificate" in text or "tls" in text:
-                    raise AutoAuthError("cas_tls_error", "CAS TLS 连接失败；未降级。") from None
-                raise AutoAuthError(
-                    "cas_network_error", "无法连接 CAS。", details={"retryable": True}
-                ) from None
-            except httpx.HTTPError:
-                raise AutoAuthError(
-                    "cas_network_error", "CAS 网络请求失败。", details={"retryable": True}
-                ) from None
-            if response.status_code in {301, 302, 303, 307, 308}:
-                return _ticket_from_location(
-                    str(response.headers.get("location", "")), system, source
-                )
-            if response.status_code == 200:
-                form = parse_login_form(response.text, str(response.url))
-                if form.has_password and not form.error_text:
-                    return None
-                raise AutoAuthError(
-                    classify_login_page(form),
-                    "CAS 未直接签发业务票据。",
-                    details={"login_page": form.public()},
-                )
-            if response.status_code in {401, 403, 429}:
-                raise AutoAuthError("cas_access_denied", "CAS 拒绝了当前请求。")
-            raise AutoAuthError(
-                "cas_upstream_error",
-                f"CAS 返回 HTTP {response.status_code}。",
-                details={"retryable": response.status_code >= 500},
-            )
+        _closed_source()
 
     def probe(self, system: str, cas_cookies: list[dict]) -> CasTicket | None:
-        return self.get_ticket_at(self.login_url(system), system, cas_cookies)
+        _closed_source()
 
     def password_login_at(
-        self,
-        cas_url: str,
-        system: str,
-        credential: Credential,
-        *,
-        source: str = "password",
+        self, cas_url: str, system: str, credential: Credential
     ) -> CasRoundTrip:
-        parts = urlsplit(cas_url)
-        if (
-            parts.scheme != "https"
-            or parts.hostname != CAS_HOST
-            or parts.port not in (None, 443)
-            or parts.username
-            or parts.password
-            or parts.path != "/cas/login"
-        ):
-            raise AutoAuthError("cas_unexpected_redirect", "CAS 入口不是官方 HTTPS 地址。")
-        validate_cas_url(cas_url, system)
-        started = time.monotonic()
-        with self._client() as client:
-            try:
-                page = bounded_request(client, "GET", cas_url)
-            except httpx.TimeoutException:
-                raise AutoAuthError(
-                    "cas_network_error", "CAS 登录页请求超时。", details={"retryable": True}
-                ) from None
-            except httpx.ConnectError as exc:
-                text = str(exc).lower()
-                if "ssl" in text or "certificate" in text or "tls" in text:
-                    raise AutoAuthError("cas_tls_error", "CAS TLS 连接失败；未降级。") from None
-                raise AutoAuthError(
-                    "cas_network_error", "无法连接 CAS。", details={"retryable": True}
-                ) from None
-            except httpx.HTTPError:
-                raise AutoAuthError(
-                    "cas_network_error", "CAS 网络请求失败。", details={"retryable": True}
-                ) from None
-            if page.status_code in {301, 302, 303, 307, 308}:
-                raise AutoAuthError("cas_unexpected_redirect", "CAS 登录页返回了非预期跳转。")
-            if page.status_code != 200:
-                raise AutoAuthError(
-                    "cas_upstream_error",
-                    f"CAS 登录页返回 HTTP {page.status_code}。",
-                    details={"retryable": page.status_code >= 500},
-                )
-            form = parse_login_form(page.text, str(page.url))
-            if form.captcha_required:
-                raise AutoAuthError(
-                    "cas_captcha_required",
-                    "CAS 当前要求验证码；未提交密码，请先完成官方验证。",
-                    action="auto_auth_unlock",
-                    details={"login_page": form.public()},
-                )
-            if not form.has_password or "execution" not in form.fields:
-                code = classify_login_page(form)
-                raise AutoAuthError(
-                    code,
-                    "CAS 登录页不包含可自动提交的账号密码表单。",
-                    action="auto_auth_unlock" if code == "cas_second_factor_required" else None,
-                    details={"login_page": form.public()},
-                )
-            form.action = str(httpx.URL(str(page.url)).join(form.action))
-            action = urlsplit(form.action)
-            if (
-                action.scheme != "https"
-                or action.hostname != CAS_HOST
-                or action.port not in (None, 443)
-                or action.username
-                or action.password
-                or action.path != "/cas/login"
-                or action.fragment
-            ):
-                raise AutoAuthError(
-                    "cas_unexpected_form_action",
-                    "CAS 登录表单提交地址不是验证 TLS 的官方 CAS HTTPS 地址。",
-                )
-            validate_cas_url(form.action, system)
-            data = {
-                "username": credential.username,
-                "password": credential.password,
-                "type": form.fields.get("type") or "username_password",
-                "execution": form.fields["execution"],
-                "_eventId": form.fields.get("_eventId") or "submit",
-                "submit": form.fields.get("submit") or "登录",
-            }
-            try:
-                response = bounded_request(
-                    client, "POST", form.action,
-                    data=data,
-                    headers={
-                        "Content-Type": "application/x-www-form-urlencoded",
-                        "Origin": "https://cas.upc.edu.cn",
-                        "Referer": str(page.url),
-                    },
-                )
-            except httpx.TimeoutException:
-                raise AutoAuthError(
-                    "cas_submit_timeout", "CAS 凭据提交超时，结果未知；本轮不重试。"
-                ) from None
-            except httpx.ConnectError as exc:
-                text = str(exc).lower()
-                if "ssl" in text or "certificate" in text or "tls" in text:
-                    raise AutoAuthError("cas_tls_error", "CAS TLS 连接失败；未降级。") from None
-                raise AutoAuthError(
-                    "cas_network_error",
-                    "CAS 凭据提交网络失败。",
-                    details={"retryable": True},
-                ) from None
-            except httpx.HTTPError:
-                raise AutoAuthError(
-                    "cas_network_error",
-                    "CAS 凭据提交网络失败。",
-                    details={"retryable": True},
-                ) from None
-            elapsed = int((time.monotonic() - started) * 1000)
-            if response.status_code in {301, 302, 303, 307, 308}:
-                location = str(response.headers.get("location", ""))
-                if urlsplit(location).hostname == CAS_HOST:
-                    with self._client() as follow:
-                        try:
-                            error_url = str(httpx.URL(str(page.url)).join(location))
-                            validate_cas_url(error_url, system)
-                            error_page = bounded_request(follow, "GET", error_url)
-                        except httpx.HTTPError:
-                            raise AutoAuthError(
-                                "cas_upstream_error", "CAS 登录结果无法确认。"
-                            ) from None
-                    form = parse_login_form(error_page.text, str(error_page.url))
-                    raise AutoAuthError(
-                        classify_login_page(form),
-                        "CAS 未签发业务票据。",
-                        details={"login_page": form.public()},
-                    )
-                return CasRoundTrip(
-                    ticket=_ticket_from_location(location, system, source),
-                    cookies=cookies_from_client(client),
-                    elapsed_ms=elapsed,
-                )
-            if response.status_code == 200:
-                form = parse_login_form(response.text, str(response.url))
-                raise AutoAuthError(
-                    classify_login_page(form),
-                    "CAS 未签发业务票据。",
-                    details={"login_page": form.public()},
-                )
-            if response.status_code in {401, 403, 429}:
-                raise AutoAuthError(
-                    "cas_access_denied",
-                    f"CAS 拒绝了登录请求（HTTP {response.status_code}）。",
-                )
-            raise AutoAuthError(
-                "cas_upstream_error",
-                f"CAS 登录返回 HTTP {response.status_code}。",
-                details={"retryable": response.status_code >= 500},
-            )
+        _closed_source()
 
-    def password_login(
-        self, system: str, credential: Credential
-    ) -> CasRoundTrip:
-        return self.password_login_at(self.login_url(system), system, credential)
+    def password_login(self, system: str, credential: Credential) -> CasRoundTrip:
+        _closed_source()
 
 
 class CasSessionStore:
@@ -777,8 +262,6 @@ class CasSessionStore:
                 meta["generation"] != binding.generation
                 or meta["account_hash"] != binding.account_hash
             ):
-                # Stale checkpoint from another generation/account is never
-                # reused; it is not corruption and does not authorize a login.
                 return None
             try:
                 if self.path.stat().st_size > MAX_CHECKPOINT_BYTES:

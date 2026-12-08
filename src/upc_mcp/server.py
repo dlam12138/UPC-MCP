@@ -103,26 +103,27 @@ def create_server(directory: Path) -> MCPServer:
                     ],
                     "loopback_only": True,
                 },
+                "license": "AGPL-3.0-only",
+                "upstream": "https://github.com/dlam12138/UPCPocket",
+                "interface_status": "closed_source",
                 "credential_input": "local_cli_getpass",
                 "authentication_by_system": {
-                    "card_balance": "local_self_profile_anonymous_query",
-                    "classrooms": "none_public_query",
-                    "power": "none_public_form",
-                    "library": "local_dpapi_seat_token_or_unified_cas_auto_auth",
-                    "service_portal": (
-                        "saved_identity_catalog_or_explicit_public_catalog"
-                    ),
-                    "shiguang": "local_adopted_session_or_conditional_cas_sso_or_unified_auto_auth",
-                    "timetable": "local_dpapi_business_cookie_or_unified_cas_auto_auth",
+                    "card_balance": "closed_source",
+                    "classrooms": "closed_source",
+                    "power": "closed_source",
+                    "library": "closed_source",
+                    "service_portal": "closed_source",
+                    "shiguang": "closed_source",
+                    "timetable": "closed_source",
                 },
                 "capabilities": {
                     "card_transactions": "retired",
-                    "classrooms": "implemented",
+                    "classrooms": "closed_source",
                     "classrooms_scope_modes": ["auto", "overview", "full"],
-                    "classrooms_overview": "directory_only",
-                    "classrooms_full_verification": "detail_per_room",
-                    "classrooms_occupancy_source": "detail_only",
-                    "classrooms_search_all_occupancy": "ignored",
+                    "classrooms_overview": "closed_source",
+                    "classrooms_full_verification": "closed_source",
+                    "classrooms_occupancy_source": "closed_source",
+                    "classrooms_search_all_occupancy": "closed_source",
                     "classrooms_conflicts": "none",
                     "classrooms_access_restriction": "name_marker_only",
                     "classrooms_supported_periods": [1, 12],
@@ -132,12 +133,12 @@ def create_server(directory: Path) -> MCPServer:
                         "partial",
                         "unverified",
                     ],
-                    "card_balance_tool": "implemented",
-                    "power": "implemented",
+                    "card_balance_tool": "closed_source",
+                    "power": "closed_source",
                     "power_campus": "唐岛湾",
                     "power_campus_id": "tangdaowan",
-                    "power_buildings": "implemented",
-                    "power_remaining": "implemented",
+                    "power_buildings": "closed_source",
+                    "power_remaining": "closed_source",
                     "power_query_scope": "explicit_building_and_room_only",
                     "power_unit": "kWh",
                     "power_money_balance": "not_provided_by_source",
@@ -145,39 +146,37 @@ def create_server(directory: Path) -> MCPServer:
                     "power_other_campuses": "not_implemented",
                     "power_persistence": "none",
                     "power_cache": "none",
-                    "power_auth": "none_anonymous_public_form",
+                    "power_auth": "closed_source",
                     "power_real_room_verification": "not_performed",
-                    "library": "implemented",
-                    "library_filters": "implemented",
-                    "library_rooms": "implemented",
-                    "library_seats": "implemented",
-                    "library_times": "implemented",
-                    "library_reservations": "implemented",
-                    "library_booking": "implemented",
+                    "library": "closed_source",
+                    "library_filters": "closed_source",
+                    "library_rooms": "closed_source",
+                    "library_seats": "closed_source",
+                    "library_times": "closed_source",
+                    "library_reservations": "closed_source",
+                    "library_booking": "closed_source",
                     "library_cancel": "not_implemented",
                     "library_checkin": "not_implemented",
                     "library_auto_grab": "not_implemented",
-                    "timetable": "implemented",
-                    "timetable_terms": "implemented",
-                    "timetable_week": "implemented",
-                    "timetable_range": "implemented",
+                    "timetable": "closed_source",
+                    "timetable_terms": "closed_source",
+                    "timetable_week": "closed_source",
+                    "timetable_range": "closed_source",
                     "timetable_semester": "not_implemented",
-                    "shiguang_activities": "implemented",
-                    "shiguang_activity_detail": "implemented",
-                    "shiguang_my_participations": "implemented",
-                    "shiguang_credits": "implemented",
-                    "shiguang_report_card": "implemented",
-                    "shiguang_register_activity": "implemented",
+                    "shiguang_activities": "closed_source",
+                    "shiguang_activity_detail": "closed_source",
+                    "shiguang_my_participations": "closed_source",
+                    "shiguang_credits": "closed_source",
+                    "shiguang_report_card": "closed_source",
+                    "shiguang_register_activity": "closed_source",
                     "shiguang_checkin": "not_implemented",
                     "shiguang_cancel_registration": "not_implemented",
                     "shiguang_profile_write": "not_implemented",
-                    "service_portal_search": "implemented",
-                    "service_portal_search_scope": (
-                        "saved_identity_catalog_or_explicit_public_catalog"
-                    ),
-                    "service_portal_guide": "implemented",
-                    "service_portal_my_todos": "implemented",
-                    "service_portal_my_applications": "implemented",
+                    "service_portal_search": "closed_source",
+                    "service_portal_search_scope": "closed_source",
+                    "service_portal_guide": "closed_source",
+                    "service_portal_my_todos": "closed_source",
+                    "service_portal_my_applications": "closed_source",
                     "service_portal_identity_verified": False,
                     "service_portal_writes": "not_implemented",
                     "service_portal_external_apply": "external_systems_not_fetched",
@@ -214,31 +213,31 @@ def create_server(directory: Path) -> MCPServer:
                     "upc_shiguang_register_activity",
                 ],
                 "interactions": {
-                    "activity_registration": "implemented",
+                    "activity_registration": "closed_source",
                     "checkin": "not_implemented",
                     "cancel_registration": "not_implemented",
                     "profile_write": "not_implemented",
-                    "library_booking": "implemented",
+                    "library_booking": "closed_source",
                     "library_cancel": "not_implemented",
                     "library_checkin": "not_implemented",
                     "library_auto_grab": "not_implemented",
                 },
                 "automatic_session_refresh": False,
-                "automatic_session_refresh_scope": "conditional_per_system",
+                "automatic_session_refresh_scope": "closed_source",
                 "automatic_session_refresh_by_system": {
                     "card_balance": "not_required",
                     "classrooms": "not_required",
                     "power": "not_required",
-                    "library": "auto_auth_after_auth_expiry",
-                    "service_portal": "auto_auth_after_10042_or_100421",
-                    "shiguang": "conditional_cas_sso_or_auto_auth",
-                    "timetable": "auto_auth_after_10013",
+                    "library": "closed_source",
+                    "service_portal": "closed_source",
+                    "shiguang": "closed_source",
+                    "timetable": "closed_source",
                 },
                 "credential_login": {
-                    "library": "implemented",
-                    "service_portal": "implemented",
-                    "shiguang": "implemented",
-                    "timetable": "implemented",
+                    "library": "closed_source",
+                    "service_portal": "closed_source",
+                    "shiguang": "closed_source",
+                    "timetable": "closed_source",
                 },
                 "credential_login_evidence": {
                     "password_login": "live_research_verified",
@@ -403,37 +402,18 @@ def create_server(directory: Path) -> MCPServer:
             bool,
             Field(
                 description=(
-                    "已弃用，仅为兼容旧调用保留且不改变结果。"
-                    "search-all 的占用集合不参与判定，conflict_candidates 恒为空。"
+                    "已弃用，仅为兼容旧调用保留且不改变结果；"
+                    "当前空闲教室校内接口已闭源停用。"
                 )
             ),
         ] = False,
         offset: Annotated[int, Field(description="房间结果偏移，默认 0。")] = 0,
         limit: Annotated[int, Field(description="本次最多返回 1–500 间，默认 200。")] = 200,
     ) -> CallToolResult:
-        """Query public classroom records with an explicit verification scope.
+        """Query classroom availability (online school interface closed-sourced).
 
-        Anonymous read-only requests to fixed school endpoints. No account,
-        Cookie, URL, header, or arbitrary endpoint is accepted.
-
-        ``search-all`` supplies only the room directory and building options.
-        Its ``d.js`` occupancy is ignored: it neither vetoes a detail-free room
-        nor becomes occupied when detail fails. ``mode=auto`` returns a
-        directory-only per-building overview for "全部"; a 1–2 building scope is
-        checked room by room through the official detail endpoint.
-        ``mode=full`` also supports "全部", but that is a deliberately heavy
-        explicit request. Overview does not return candidate free-room counts.
-
-        ``available`` means the per-room detail record has no selected-period
-        ``lessArr`` overlap; it is not proof of a live empty seat, reservation,
-        or admission. Name markers are returned separately as
-        ``access_restriction``; ``available_restricted`` rooms are not ordinary
-        self-study recommendations and are not returned by ``only_available``.
-        ``availability_certainty`` reflects detail coverage only, not access.
-
-        If the user already named one or two buildings, query them directly;
-        do not ask again. Only an all-building request should start with the
-        overview and a narrowing question.
+        Preserves local parameter validation; online school endpoint queries
+        are disabled and fail closed without issuing external HTTP requests.
         """
         try:
             return result(

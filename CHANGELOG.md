@@ -1,13 +1,19 @@
 # Changelog
 
+## Unreleased — 2026-12-08
+
+- Added top-pinned competition, `AGPL-3.0-only` license compliance, copyright/attribution, and partial interface closed-sourcing declaration in `README.md`, `settings_assets/index.html`, and docs.
+- Switched license of current source to `AGPL-3.0-only` (`Copyright © UPCPocket 开发团队`); preserved historical `v1.3` Release artifact license and Git history.
+- Replaced school internal endpoints, CAS unified auth flows, signing keys, and protocol parsers (`auto_auth/cas`, `auto_auth/providers`, `card_balance`, `classrooms`, `electricity`, `library_seat`, `library_auth`, `shiguang`, `shiguang_auth`, `service_portal_protocol`, `timetable_protocol`, `timetable_auth`, `jhzf`, `auth`, `cdp`) with fail-closed stubs returning `interface_closed_source`. Preserved 25 MCP tool registrations, local input validation, settings UI, and local DPAPI stores.
+
 ## 1.3 — 2026-11-02
 
 本版包含唐岛湾剩余电量查询与教室 detail-only 占用判定。共 25 个工具（23 只读、2 写操作），保留 v1.2 的其他修复。
 
 ### Added
 
-- `upc_power_buildings` reads only the current Tangdaowan school form's `lou`
-  option values. It does not query rooms, accept a campus/account/URL/header or
+- `upc_power_buildings` previously read only the current Tangdaowan school form's
+  building option values (now closed-sourced). It does not query rooms, accept a campus/account/URL/header or
   maintain a static building mapping. The live directory contains separate
   normal and “空调” meter options; the tools do not choose between them or map a
   short name to either one.
@@ -34,17 +40,12 @@
 
 ### Changed
 
-- Free classrooms now derive occupancy only from the per-room `detail`
-  endpoint. `search-all` supplies only the `d.all` room directory and
-  `d.listLh` building options. `d.js` no longer vetoes a detail-free room and is
-  never used as an occupied fallback when detail fails; missing, switched or
-  malformed `d.js` is retained only as an ignored diagnostic.
-- Every room in the selected scope is checked through `detail`, including rooms
-  that `d.js` marked occupied. All non-empty blocks for the query date
-  contribute their `lessArr`; a non-empty intersection with the selected
-  periods is `occupied`, an empty intersection is `available`. Detail failure,
-  missing date or malformed structure is `occupancy=unknown`; if every planned
-  detail request fails the query returns `availability_unverified`.
+- Free classrooms derive occupancy only from per-room detail records; the directory
+  query supplies only room directory and building options, and diagnostic flags no longer veto a detail-free room or serve
+  as an occupied fallback when detail fails.
+- Every room in the selected scope is checked through per-room detail records;
+  periods with an intersection are `occupied`, without intersection are `available`, and failures
+  or missing data are `occupancy=unknown` (or `availability_unverified` if all fail).
 - Per-room output separates period occupancy from access hints:
   `occupancy` (`available`/`occupied`/`unknown`), `availability`
   (`available`/`available_restricted`/`occupied`/`unknown`), and
@@ -74,10 +75,8 @@
 ### Fixed
 
 - A room whose detail record shows no selected-period occupancy is no longer
-  hidden because `d.js` marked it occupied. This covers the 2026-11-02 sampled
-  ZY-B116 case (detail: periods 10–12 on the correct weekday key; selected
-  afternoon free).
-- A detail-occupied room is no longer cleared by a free `d.js` mark (sampled
+  hidden because a summary field marked it occupied (2026-11-02 sampled ZY-B116 case).
+- A detail-occupied room is no longer cleared by a summary free mark (sampled
   ZY-B218 and ZY-B233 cases).
 
 ### Migration from the v1.2 classroom contract
@@ -92,7 +91,7 @@
 - `overview.counts.candidates` and per-building candidate counts are gone.
   Use `pending_detail` and select 1–2 buildings for a full detail query.
 - `conflict_candidates` is always empty; do not wait for conflict resolution
-  between `search-all` and `detail`.
+  between overview directory and detail checks.
 
 ## 1.2 — 2026-11-01
 
@@ -112,18 +111,15 @@
   the required weeks; this is one new read-only tool (release total 23).
 - Free classrooms expose an explicit scope: `mode=auto|overview|full`,
   `buildings=[1–2 ids]`, and per-room `availability`. `overview` returns
-  per-building totals and candidates from one `search-all`, without returning
+  per-building totals without returning
   a room-level free list. `full` checks every room in the selected scope
-  through the official `detail` endpoint; `building="全部"` is accepted as a
+  through per-room detail; `building="全部"` is accepted as a
   deliberately heavy explicit request.
 - `availability_certainty` (`records_verified`, `partial`, `unverified`),
   `request_complete`, `request_budget`, and `evidence` make record coverage
   and availability certainty explicit. `candidates`/`candidate_count` are not
   free rooms.
-- `full` emits `conflict_candidates` for rooms where `search-all` says
-  occupied but `detail` shows no occupancy. These rooms remain
-  `occupancy_unknown=true` with `availability=conflict` (or `reserved`) and
-  are never returned by `only_available`.
+- In historical v1.2, `full` emitted `conflict_candidates` for mismatched rooms.
 - `upc_capabilities` reports scope modes, supported periods, and the
   availability-certainty vocabulary.
 
@@ -178,19 +174,12 @@
   as a whole if any required week fails; it never returns a partial empty
   timetable as complete.
 
-- Free classrooms: `search-all`'s `d.js` is not a reliable union. In tested
-  samples, multiple periods behaved as an intersection and `d.js` omitted
-  temporary "借用" records, so a room occupied in only some selected periods
-  could be reported free. The tool now treats `d.js` only as a conservative
-  pre-filter and checks the remaining candidates through the official
-  per-room `detail` endpoint, using each block's `lessArr`. This is a tested
-  sample conclusion, not a claim about the school's general server
-  implementation. Detail failures/timeouts/rate limits mark the room unknown;
+- Free classrooms: historical summary occupancy fields were replaced by
+  per-room detail intersection checks in v1.3. Detail failures/timeouts/rate limits mark the room unknown;
   if every planned detail request fails, the query returns
   `availability_unverified`. Fixes the 2026-11-01 卓越 B233 false-free report.
 - Period 13 is now rejected with `unsupported_period` instead of returning a
-  warning and potentially treating empty `c_13` as available. Mixed queries
-  containing 13 are rejected as well; the tool does not guess a 1–12 rule.
+  warning; mixed queries containing 13 are rejected as well.
 - `fetch_details` now cancels and drains all child tasks in a `finally` block
   when the parent call is cancelled, so no orphan HTTP task survives into a
   later query.
@@ -199,8 +188,7 @@
 
 - `available` means both school records show no occupancy for the selected
   periods. It is not proof of a live empty seat, reservation, or admission.
-- The `d.js` intersection semantics are based on tested samples, not a
-  documented server contract.
+- Historical summary intersection semantics were replaced in v1.3.
 - Conflict and reserved rooms are uncertain, not available. The name-marker
   rule (`研究生专用`, `教师专用`, `专用教室`) is only a known-limit hint, not
   complete admission classification.

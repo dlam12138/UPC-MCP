@@ -10,7 +10,6 @@ import pytest
 from upc_mcp.card_balance import (
     CardBalanceClient,
     CardBalanceError,
-    build_form,
 )
 from upc_mcp.card_balance_profile import (
     MAX_LEGACY_CANDIDATE_BYTES,
@@ -39,13 +38,32 @@ def response(**changes):
     )
 
 
-def service_for(tmp_path, handler):
+def _fake_client():
+    from decimal import Decimal
+
+    from upc_mcp.card_balance import CardBalanceSnapshot
+
+    client = CardBalanceClient()
+
+    async def fake_fetch(student_id: str) -> CardBalanceSnapshot:
+        return CardBalanceSnapshot(
+            student_id=student_id,
+            card_balance_yuan=Decimal("12.34"),
+            transition_balance_yuan=Decimal("-0.01"),
+            total_balance_yuan=Decimal("12.33"),
+        )
+
+    client.fetch = fake_fetch  # type: ignore[method-assign]
+    return client
+
+
+def service_for(tmp_path, handler=None):
     store = CardBalanceStore(tmp_path / "state")
-    return CardBalanceService(store, CardBalanceClient(httpx.MockTransport(handler)))
+    return CardBalanceService(store, CardBalanceClient())
 
 
 def test_status_before_configure_and_after_clear(tmp_path):
-    service = service_for(tmp_path, lambda request: response())
+    service = CardBalanceService(CardBalanceStore(tmp_path / "state"), _fake_client())
     status = service.status()
     assert status["status"] == "not_configured"
     assert status["configured"] is False
@@ -82,7 +100,7 @@ def test_profile_is_dpapi_encrypted_and_contains_only_the_identity(tmp_path):
 
 
 def test_configure_same_id_is_idempotent_but_different_id_needs_clear(tmp_path):
-    service = service_for(tmp_path, lambda request: response())
+    service = CardBalanceService(CardBalanceStore(tmp_path / "state"), _fake_client())
     first = service.configure(STUDENT)
     first_revision = service.store.load().revision
     second = service.configure(STUDENT)
@@ -98,7 +116,7 @@ def test_configure_same_id_is_idempotent_but_different_id_needs_clear(tmp_path):
 
 @pytest.mark.parametrize("value", [True, 12345678, "1234567", "12345678901234567", "abc"])
 def test_configure_rejects_non_contract_identity(tmp_path, value):
-    service = service_for(tmp_path, lambda request: response())
+    service = CardBalanceService(CardBalanceStore(tmp_path / "state"), _fake_client())
     with pytest.raises(CardBalanceError) as error:
         service.configure(value)
     assert error.value.code == "invalid_input"
@@ -130,8 +148,7 @@ def test_query_dispatches_all_store_locks_off_the_event_loop(tmp_path):
             return super().mark_verified(revision, expected_generation)
 
     store = RecordingStore(tmp_path / "state")
-    client = CardBalanceClient(httpx.MockTransport(lambda request: response()))
-    service = CardBalanceService(store, client)
+    service = CardBalanceService(store, _fake_client())
     service.configure(STUDENT)
     store.thread_ids = {key: [] for key in store.thread_ids}
 
@@ -146,8 +163,7 @@ def test_query_dispatches_all_store_locks_off_the_event_loop(tmp_path):
 def test_contended_store_lock_does_not_block_event_loop(tmp_path):
     async def scenario():
         store = CardBalanceStore(tmp_path / "state")
-        client = CardBalanceClient(httpx.MockTransport(lambda request: response()))
-        service = CardBalanceService(store, client)
+        service = CardBalanceService(store, _fake_client())
         service.configure(STUDENT)
 
         acquired = threading.Event()
@@ -224,88 +240,41 @@ def test_query_not_configured_sends_no_request(tmp_path):
     assert calls == []
 
 
-def test_query_uses_only_the_local_profile_and_returns_exact_amounts(tmp_path):
-    seen = {}
-
-    def handler(request):
-        seen["content"] = request.content.decode("ascii")
-        return response(db_balance="1234", unsettle_amount="120")
-
-    service = service_for(tmp_path, handler)
+def test_query_uses_only_the_local_profile_and_fails_closed(tmp_path):
+    service = service_for(tmp_path, lambda _req: response())
     service.configure(STUDENT)
-    result = asyncio.run(service.query())
-
-    assert seen["content"] == build_form(STUDENT)
-    assert result["status"] == "ok"
-    assert result["source_system"] == "card_balance"
-    assert result["query"] == {"subject": "self", "student_scope": "local_profile"}
-    assert result["from_cache"] is False
-    assert result["stale"] is False
-    assert result["data"]["card_count"] == 1
-    assert result["data"]["balance"] == "12.34"
-    assert result["data"]["unsettle_amount"] == "1.20"
-    assert result["data"]["currency"] == "CNY"
-    assert result["data"]["upstream_amount_unit"] == "CNY_cent"
-    assert result["data"]["validated_fields"] == [
-        "retcode=0",
-        "card.count=1",
-        "card[0].sno",
-        "card[0].db_balance",
-        "card[0].unsettle_amount",
-    ]
-    serialized = json.dumps(result, ensure_ascii=False)
-    assert STUDENT not in serialized
-    assert "account" not in serialized
+    with pytest.raises(CardBalanceError) as error:
+        asyncio.run(service.query())
+    assert error.value.code == "interface_closed_source"
 
     status = service.status()
-    assert status["profile"]["state"] == "verified"
-    assert status["profile"]["identity_checked"] is True
+    assert status["profile"]["last_verified_at"] is None
+    assert status["profile"]["state"] == "configured"
     assert STUDENT not in json.dumps(status, ensure_ascii=False)
 
 
-def test_query_network_error_does_not_claim_verified(tmp_path):
-    def handler(request):
-        raise httpx.ReadTimeout("synthetic timeout", request=request)
+def test_clear_during_query_discards_the_late_result(tmp_path, monkeypatch):
+    from decimal import Decimal
 
-    service = service_for(tmp_path, handler)
-    service.configure(STUDENT)
-    with pytest.raises(CardBalanceError) as error:
-        asyncio.run(service.query())
-    assert error.value.code == "network_error"
-    assert service.status()["profile"]["last_verified_at"] is None
-    assert service.status()["profile"]["state"] == "configured"
+    from upc_mcp.card_balance import CardBalanceSnapshot
 
-
-def test_query_business_failure_does_not_claim_verified(tmp_path):
-    def handler(request):
-        return httpx.Response(200, text=json.dumps({"retcode": "60006", "card": []}))
-
-    service = service_for(tmp_path, handler)
-    service.configure(STUDENT)
-    with pytest.raises(CardBalanceError) as error:
-        asyncio.run(service.query())
-    assert error.value.code == "upstream_error"
-    assert service.status()["profile"]["last_verified_at"] is None
-
-
-class GatedTransport(httpx.AsyncBaseTransport):
-    def __init__(self, started, release):
-        self.started = started
-        self.release = release
-
-    async def handle_async_request(self, request):
-        self.started.set()
-        await self.release.wait()
-        return response()
-
-
-def test_clear_during_query_discards_the_late_result(tmp_path):
     async def scenario():
         store = CardBalanceStore(tmp_path / "state")
         started, release = asyncio.Event(), asyncio.Event()
-        service = CardBalanceService(store, CardBalanceClient(GatedTransport(started, release)))
+        service = CardBalanceService(store, CardBalanceClient())
         service.configure(STUDENT)
 
+        async def gated_fetch(student_id: str) -> CardBalanceSnapshot:
+            started.set()
+            await release.wait()
+            return CardBalanceSnapshot(
+                student_id=student_id,
+                card_balance_yuan=Decimal("10.00"),
+                transition_balance_yuan=Decimal("0.00"),
+                total_balance_yuan=Decimal("10.00"),
+            )
+
+        monkeypatch.setattr(service.client, "fetch", gated_fetch)
         task = asyncio.create_task(service.query())
         await started.wait()
         service.clear()
@@ -347,7 +316,7 @@ def test_legacy_candidate_migrates_only_the_student_id(tmp_path):
 
 
 def test_legacy_candidate_cannot_overwrite_an_existing_binding(tmp_path):
-    service = service_for(tmp_path, lambda request: response())
+    service = CardBalanceService(CardBalanceStore(tmp_path / "state"), _fake_client())
     service.configure(OTHER)
     candidate = tmp_path / "retired-jhzf.dpapi"
     # Deliberately not a DPAPI file: an existing binding must be rejected
@@ -361,7 +330,7 @@ def test_legacy_candidate_cannot_overwrite_an_existing_binding(tmp_path):
 
 
 def test_invalid_legacy_candidates_are_rejected_without_configuring(tmp_path):
-    service = service_for(tmp_path, lambda request: response())
+    service = CardBalanceService(CardBalanceStore(tmp_path / "state"), _fake_client())
 
     missing = tmp_path / "missing.dpapi"
     missing.write_bytes(protect(b'{"account": "SYNTHETIC_ACCOUNT"}'))
@@ -428,7 +397,7 @@ def test_balance_files_are_separate_from_old_jhzf_and_shiguang(tmp_path):
     old_shiguang.write_bytes(b"old-shiguang-bytes")
     before = (old_jhzf.read_bytes(), old_shiguang.read_bytes())
 
-    service = service_for(tmp_path, lambda request: response())
+    service = CardBalanceService(CardBalanceStore(tmp_path / "state"), _fake_client())
     service.configure(STUDENT)
     asyncio.run(service.query())
     service.clear()

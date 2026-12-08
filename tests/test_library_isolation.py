@@ -34,7 +34,7 @@ def test_corrupt_library_session_does_not_prevent_startup_or_other_tools(
             assert "upc_card_transactions" not in names
             capabilities = await client.call_tool("upc_capabilities", {})
             assert not capabilities.is_error
-            assert capabilities.structured_content["capabilities"]["library"] == "implemented"
+            assert capabilities.structured_content["capabilities"]["library"] == "closed_source"
             status = await client.call_tool("upc_session_status", {"system": "library"})
             assert status.is_error
             query = await client.call_tool("upc_library_filters", {})

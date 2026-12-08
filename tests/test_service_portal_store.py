@@ -13,7 +13,7 @@ from upc_mcp.service_portal_store import (
 )
 
 
-def cookie(name="PHPSESSID", value="synthetic-cookie-value", domain="service.upc.edu.cn"):
+def cookie(name="PHPSESSID", value="synthetic-cookie-value", domain="portal.example.test"):
     return ServicePortalCookie(
         name=name,
         value=SecretStr(value),
@@ -40,9 +40,9 @@ def session(cookies=None, **overrides):
 
 def test_cookie_domain_is_strict_and_scope_is_preserved():
     with pytest.raises(ValidationError):
-        cookie(domain=".upc.edu.cn")
+        cookie(domain="invalid")
     with pytest.raises(ValidationError):
-        cookie(domain="cas.upc.edu.cn")
+        cookie(domain="bad host")
     public = session().public()
     assert public["identity_verified"] is False
     assert public["identity_stable"] is False

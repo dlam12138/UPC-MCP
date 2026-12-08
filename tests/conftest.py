@@ -57,7 +57,7 @@ def capture_record(form, bill):
         {
             "request": {
                 "method": "POST",
-                "url": "http://jhzf.upc.edu.cn:20081/wechat/callinterface/queryHisTotal.html",
+                "url": "https://example.invalid/mock/bill",
                 "postData": urlencode(form),
                 "headers": {"Accept": "*/*"},
             },

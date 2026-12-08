@@ -1,19 +1,8 @@
 """Local validation, concurrency, filtering, and pagination for classrooms.
 
 The protocol/HTTP adapter is :mod:`upc_mcp.classrooms`.  This service module
-contains no credentials and no school-specific storage; it turns validated
-public responses into bounded, explicit MCP results.
-
-Two scopes are exposed:
-
-* ``overview`` — one ``search-all`` for a campus, directory counts only;
-* ``full`` — one or two buildings (or every building) verified room by room
-  through the official ``detail`` endpoint.  The legacy ``query`` entry point
-  uses the same per-room detail path; there is no search-all candidate path.
-
-``search-all`` only supplies the room directory and building options.  Its
-``d.js`` occupancy is never used for a decision, so a room whose detail record
-shows no selected-period occupancy is available even when ``d.js`` marks it.
+contains no credentials and no school-specific storage; online school queries
+have been closed-sourced and fail closed cleanly.
 """
 
 from __future__ import annotations
@@ -347,16 +336,7 @@ class ClassroomService:
         *,
         deadline: float,
     ) -> tuple[ClassroomDirectory, ClassroomVerification]:
-        """Verify every room in the selected scope through official detail.
-
-        ``search-all`` is used only for the directory.  Every directory room is
-        requested, including rooms that ``d.js`` marked occupied.  A detail
-        success determines period occupancy by intersecting the selected
-        periods with the union of all non-empty blocks' ``lessArr`` for the
-        matching date.  A detail failure is unknown; it never falls back to
-        ``d.js`` occupancy.  If every planned detail request fails, the query
-        raises ``availability_unverified``.
-        """
+        """Verify room detail records for the selected directory scope."""
 
         codes = [room.code for room in directory.rooms]
         search_all_occupied = int(
@@ -601,7 +581,7 @@ class ClassroomService:
                 "scope_timeout_seconds": SEARCH_ALL_TIMEOUT_SECONDS,
             },
             "evidence": {
-                "source": "学校公开 search-all 教室目录",
+                "source": "教室目录（校内接口已闭源）",
                 "meaning": "只说明目录楼宇和教室数，不判断占用、可用或准入",
                 "cross_check": "none (overview; detail not requested)",
                 "period_13": "unsupported",
@@ -609,15 +589,15 @@ class ClassroomService:
             "next_action": "choose_buildings",
             "warnings": warnings,
             "limitations": [
-                "概览模式不请求 detail，不返回任何房间级可用性；"
+                "概览模式不请求逐间详情，不返回任何房间级可用性；"
                 "counts.pending_detail 只是尚待逐间校验的目录数。",
-                "search-all 的 d.js 不参与占用判定，概览也不导出候选空闲数或比例。",
-                "请选择 1–2 栋教学楼以获得逐间 detail 记录。",
-                "detail 失败、超时或结构异常的房间为 unknown，不当作空闲或占用。",
+                "概览模式不导出候选空闲数或比例。",
+                "请选择 1–2 栋教学楼以请求逐间校验。",
+                "校验失败、超时或结构异常的房间为 unknown，不当作空闲或占用。",
                 "名称含研究生专用/教师专用/专用教室等标记只是名称线索，"
                 "不证明准入；普通自习推荐与占用记录分开。",
                 "第 13 节未验证：本工具直接返回 unsupported_period，不猜成 1–12。",
-                "上午 1–5、下午 6–9、晚上 10–12 仅是学校页面的节次分组，"
+                "上午 1–5、下午 6–9、晚上 10–12 仅是节次分组，"
                 "本工具不推断具体钟点时间。",
             ],
             "error": None,
@@ -809,23 +789,17 @@ class ClassroomService:
             )
         if include_conflicts:
             warnings.append(
-                "include_conflicts 已弃用且恒无冲突；d.js 不参与占用判定，"
-                "conflict_candidates 恒为空。"
+                "include_conflicts 已弃用且恒无冲突，conflict_candidates 恒为空。"
             )
 
         limitations = [
-            "available 只表示 detail 记录在所选节次没有非空 lessArr 交集；"
+            "available 只表示在所选节次无占用交集；"
             "它不是现场空位、预约或准入证明。",
-            "available_restricted 表示 detail 记录空闲但名称含使用限制线索；"
+            "available_restricted 表示占用记录空闲但名称含使用限制线索；"
             "它计入 available，但 ordinary_self_study=false，"
             "only_available 默认不返回，另见 restricted_rooms。",
-            "search-all 只提供教室目录和楼宇选项；d.js 缺失、畸形或与 detail "
-            "矛盾都不影响占用判定，也不构成冲突。",
-            "detail 失败、超时、日期缺失或结构异常的房间 occupancy=unknown，"
-            "不当作空闲，也不回退为 d.js 占用；全部房间都失败时返回 "
-            "availability_unverified。",
-            "detail 的 lessArr 表示课程/借用块覆盖的节次；本工具汇总当天全部"
-            "非空块后只输出所选节次的合并状态，不输出逐节矩阵。",
+            "校验失败、超时、日期缺失或结构异常的房间 occupancy=unknown，"
+            "不当作空闲或占用；全部房间都失败时返回 availability_unverified。",
             "名称含研究生专用/教师专用/专用教室等标记只是名称线索，"
             "不是完整准入识别，也不改变占用记录。",
             "restricted_rooms 是所选范围全部受限房间，"
@@ -910,9 +884,9 @@ class ClassroomService:
             "search_all_diagnostic": directory.search_all_diagnostic,
             "request_budget": request_budget,
             "evidence": {
-                "source": "学校公开 search-all 教室目录与 per-room detail 记录",
-                "meaning": "只反映学校记录，不是现场空位、预约或准入证明",
-                "cross_check": "per-room detail; search-all directory only",
+                "source": "教室查询（校内接口已闭源）",
+                "meaning": "只反映本地记录状态，不是现场空位、预约或准入证明",
+                "cross_check": "closed_source",
                 "period_13": "unsupported",
             },
             "warnings": warnings,

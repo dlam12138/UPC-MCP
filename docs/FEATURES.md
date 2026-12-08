@@ -1,6 +1,6 @@
 # 功能与覆盖
 
-> v1.3 新增唐岛湾剩余电量查询，并以逐间 detail 独立判断教室占用；search-all 只提供目录。
+> **2026-12-08 公开仓库接口闭源说明**：本仓库保留全部 25 个 MCP 工具接口骨架、输入校验与本机设置/DPAPI 存储；涉及校内系统的 CAS 统一认证、校园卡、电费、空闲教室、图书馆座位、课表、石光及 e站通在线查询/提交适配器已闭源停用（返回 `interface_closed_source`）。原 v1.3 工具设计边界如下：
 
 当前共 25 项工具；23 项只读，2 项需要明确用户目标的提交操作。
 
@@ -51,14 +51,14 @@
 - 认证跳转、网络错误、超时、HTTP 错误和页面结构变化分别返回 `auth_required`、`network_error`、`timeout`、`upstream_error`、`schema_changed`，绝不当作 0 度。若页面要求微信授权，不自动登录、不循环尝试参数。
 - 楼号/房间号不写入设置、状态目录、日志、遥测、缓存、会话、回执或测试 fixture；工具没有默认宿舍、历史或“上次查询”。MCP 调用参数与宿主聊天仍可能由外部宿主记录，项目不能控制宿主留存。
 - 电量仅支持唐岛湾；古镇口未接入。2026-11-02 按用户指定目标验证了两次真实读数、一次模糊匹配拒绝，并验证公开表单的 39 个楼号选项；真实楼房号和读数未加入发布物。其余候选及异常分支使用合成 HTML/HTTP 测试。
-- 空闲教室支持 `mode=auto|overview|full`：`building="全部"` 默认只返回目录概览（`overview`），只给楼宇、教室总数和待逐间校验数，不返回房间级可用性，也不导出 `d.js` 候选空闲数/比例；选定 1–2 栋后走 `full`，对该范围每间教室读取 `detail`。
+- 空闲教室支持 `mode=auto|overview|full`：`building="全部"` 默认只返回目录概览（`overview`），只给楼宇、教室总数和待逐间校验数，不返回房间级可用性，也不导出候选空闲数/比例；选定 1–2 栋后走 `full`，对该范围每间教室按逐间详情契约校验。
 - 用户已明确 1–2 栋教学楼时，直接按该范围查询，不要重复追问；只有“全部教学楼”才先返回概览并请用户收窄。
-- `search-all` 只提供 `d.all` 教室目录和 `d.listLh` 楼宇选项。`d.js` 不参与占用判定：它既不否决 `detail` 的空闲记录，也不在 `detail` 失败时回退成占用；缺失、畸形、切换都不阻断有效目录，只保留为忽略诊断。
-- `available`/`occupied`/`unknown` 只表示所选节次与逐间 `detail` 记录中当天全部非空块 `lessArr` 的交集：有交集为 `occupied`，无交集为 `available`，`detail` 失败/缺日期/结构异常为 `unknown`。不是现场空位、预约或准入证明。
+- 目录接口只提供教室列表与楼宇选项，不参与占用判定；缺失或异常不阻断有效目录。
+- `available`/`occupied`/`unknown` 只表示所选节次与逐间详情记录的交集：有交集为 `occupied`，无交集为 `available`，失败/缺日期/结构异常为 `unknown`。不是现场空位、预约或准入证明。
 - `overview` 只返回目录楼宇/教室总数/`pending_detail`；`rooms=[]`，不调用 `detail`，不返回候选空闲数，`next_action=choose_buildings`。
 - `only_available` 只返回普通自习推荐：`occupancy=available` 且无名称限制线索。名称含“研究生专用/教师专用/专用教室”等只作为 `access_restriction` 名称线索，不证明准入；这类房间即使 `detail` 空闲也保留 `occupancy=available`、`availability=available_restricted`，放在 `restricted_rooms`，不计入 `only_available`。
 - `counts.available` 包含 detail 空闲的受限房间；`counts.ordinary_available` 是不受限的普通推荐数；`counts.restricted_available` 是受限空闲数；`counts.restricted` 是全部受限房间数。`counts.matched` 是应用 `only_available` 后参与分页的数量。
-- `detail` 失败、超时、未查询、日期缺失或结构异常的房间 `occupancy=unknown`、`occupied=null`，不能当作空闲，也不回退成 `d.js` 占用；全部计划请求失败时返回 `availability_unverified`。`availability_certainty` 只表示 detail 覆盖，不把名称限制当作占用未验证。
+- 逐间校验失败、超时、未查询、日期缺失或结构异常的房间 `occupancy=unknown`、`occupied=null`，不能当作空闲；全部计划请求失败时返回 `availability_unverified`。`availability_certainty` 只表示详情覆盖，不把名称限制当作占用未验证。
 - `include_conflicts`、`search_all_conflict`、`conflict_candidates` 仅为兼容保留：`include_conflicts` 不影响判定，`search_all_conflict` 恒为 `false`，`conflict_candidates` 恒为空。
 - 第 13 节未验证：本工具直接返回 `unsupported_period`，不猜成 1–12，也不把它当作可用。
 - 逐间校验有硬预算：最多 300 个 detail 槽位、303 个计划请求/范围、4 并发、full 60 秒 detail 截止；超限或未查询数量在 `request_budget`/`detail_unqueried` 中明确返回。`restricted_rooms` 单列且不分页。

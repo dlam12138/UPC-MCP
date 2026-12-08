@@ -71,15 +71,16 @@
         <p class="section-description">共用学校账号，各自管理连接。</p>
         <div id="service-list" class="service-list" aria-live="polite"><p class="loading-placeholder">正在读取本地连接状态…</p></div>
         <div class="connection-note"><span class="small-label">关于连接状态</span><p>“已保存会话”表示本机有登录记录。点击“检查”才会访问对应学校服务并验证连接。</p></div>
-        <div class="anonymous-note"><span class="dot"></span><p>空闲教室、e站通公开指南无需登录。<br>校园卡余额自动使用此处保存的学号，无需另行配置，也不会向余额接口发送密码。</p></div>
+        <div class="anonymous-note"><span class="dot"></span><p>本地设置与会话状态管理保留；接学校相关部门通知，涉及校内系统（CAS 统一认证、校园卡、电费、空闲教室、图书馆、课表、石光及 e 站通）的在线接口已按安全因素闭源停用。</p></div>
+        <div class="connection-note"><span class="small-label">版权与开源合规（AGPL-3.0）</span><p>Copyright © UPCPocket 开发团队。原项目仓库：<a href="https://github.com/dlam12138/UPCPocket" target="_blank" rel="noopener noreferrer">dlam12138/UPCPocket</a> · <a href="https://github.com/dlam12138/UPC-MCP" target="_blank" rel="noopener noreferrer">dlam12138/UPC-MCP</a>。本项目按 AGPL-3.0-only 开源，衍生作品须保留原作署名与链接并同协议开源。</p></div>
       </section>
     </div>
 
     <section class="mcp-panel" id="mcp" aria-labelledby="mcp-title">
       <div class="mcp-heading"><div><p class="eyebrow">READY FOR YOUR ASSISTANT</p><h2 id="mcp-title">接入你的 AI 客户端</h2></div><button class="copy-button" id="copy-config" type="button" disabled>复制 MCP 配置 <span aria-hidden="true">⧉</span></button></div>
-      <div class="mcp-content"><div class="mcp-explanation"><span class="step-label">MCP / STDIO</span><h3>复制配置，即可连接。</h3><p>在客户端的 MCP 设置中添加此配置。账号在本页面管理，配置里无需填写密码。</p><div class="config-note"><span class="dot"></span>现有 MCP 工具保持可用</div></div><pre id="mcp-config" aria-label="MCP 客户端配置" tabindex="0">正在读取启动配置…</pre></div>
+      <div class="mcp-content"><div class="mcp-explanation"><span class="step-label">MCP / STDIO</span><h3>复制配置，即可连接。</h3><p>在客户端的 MCP 设置中添加此配置。账号在本页面管理，配置里无需填写密码。</p><div class="config-note"><span class="dot"></span>25 个 MCP 工具接口骨架保留（校内在线查询已闭源停用）</div></div><pre id="mcp-config" aria-label="MCP 客户端配置" tabindex="0">正在读取启动配置…</pre></div>
     </section>
-    <footer class="page-footer"><span>UPC-MCP <span class="footer-separator">/</span> 本地设置</span><button id="close-settings-mobile" class="mobile-close text-button" type="button">结束设置</button><details><summary>查看本地存储位置</summary><p id="state-directory"></p></details></footer>
+    <footer class="page-footer"><span>UPC-MCP <span class="footer-separator">/</span> Copyright © UPCPocket 开发团队 <span class="footer-separator">/</span> AGPL-3.0-only</span><button id="close-settings-mobile" class="mobile-close text-button" type="button">结束设置</button><details><summary>查看本地存储位置</summary><p id="state-directory"></p></details></footer>
   </main>
 
   <dialog id="clear-dialog" aria-labelledby="clear-title" aria-describedby="clear-description">

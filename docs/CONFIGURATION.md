@@ -129,7 +129,7 @@ CLI 输入隐藏。更换账号或密码使用 `credential configure --rebind`�
 
 本版新增唐岛湾剩余电量只读工具 `upc_power_buildings` / `upc_power_remaining`：楼号来自学校当前目录，楼号与房间号每次必须由本次请求同时给出；不保存、不缓存、不设默认宿舍，不查古镇口，不提供充值/欠费金额。工具返回度（kWh），不是金额余额。详见上方“唐岛湾剩余电量”。
 
-空闲教室改为：`search-all` 只取目录/楼宇，占用完全由逐间 `detail` 判定；`d.js` 不参与。`overview` 只给目录数和待校验数，选定 1–2 栋后逐间读取；`unknown` 不回退占用，名称受限但详情空闲的房间在 `restricted_rooms`，`only_available` 只给普通自习推荐。该行为自 v1.3 生效。
+空闲教室自 v1.3 起使用逐间校验契约：`overview` 只给目录数和待校验数，选定 1–2 栋后逐间校验；`unknown` 不回退占用，名称受限但详情空闲的房间在 `restricted_rooms`，`only_available` 只给普通自习推荐。（注：自 2026-12-08 起校内在线适配器已闭源停用，仅保留本机配置与参数校验。）
 
 ### 调用行为变化
 

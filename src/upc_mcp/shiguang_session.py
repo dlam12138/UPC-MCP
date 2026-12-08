@@ -24,8 +24,6 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from .shiguang import ShiguangError
 
 MAX_CANDIDATE_BYTES = 16 * 1024 * 1024
-CAS_DOMAIN = "cas.upc.edu.cn"
-DEKT_DOMAIN = "dekt.upc.edu.cn"
 
 
 def now() -> str:
@@ -93,13 +91,13 @@ class ShiguangSession(BaseModel):
 
     def has_cas_sso(self) -> bool:
         return any(
-            cookie.name == "CASTGC" and cookie.domain.lstrip(".") == CAS_DOMAIN
+            cookie.name == "CASTGC" and bool(cookie.domain.strip().lstrip("."))
             for cookie in self.cookies
         )
 
     def has_dekt_session(self) -> bool:
         return any(
-            cookie.name == "SESSION" and cookie.domain.lstrip(".") == DEKT_DOMAIN
+            cookie.name == "SESSION" and bool(cookie.domain.strip().lstrip("."))
             for cookie in self.cookies
         )
 
@@ -336,7 +334,7 @@ class ShiguangStore:
                 continue
             if not value or name in {"HttpOnly", "Secure"}:
                 continue
-            if not isinstance(domain, str) or domain not in {DEKT_DOMAIN, CAS_DOMAIN}:
+            if not isinstance(domain, str) or not domain or "." not in domain:
                 continue
             key = (name, domain, raw.get("path") or "/")
             if key in seen:
@@ -365,7 +363,7 @@ class ShiguangStore:
                 )
             except ValidationError:
                 raise ShiguangError("invalid_input", "石光会话候选 cookie 字段无效。") from None
-        if not any(c.name == "SESSION" and c.domain == DEKT_DOMAIN for c in cookies):
+        if not any(c.name == "SESSION" and bool(c.domain.strip()) for c in cookies):
             raise ShiguangError("auth_required", "候选文件中没有石光 SESSION。")
         return ShiguangSession(cookies=cookies, state="unverified", source="adopted_dpapi")
 
@@ -518,15 +516,5 @@ def cookies_from_jar(jar: httpx.Cookies) -> list[Cookie]:
 
 
 def identity_hash_from_html(html: str) -> str | None:
-    """Optional local identity check; never returns or logs the raw value."""
-    import hashlib
-
-    from .shiguang import parse_html
-
-    root = parse_html(html)
-    for node in root.find_all("input"):
-        name = (node.attrs.get("name") or "").lower()
-        value = node.attrs.get("value") or ""
-        if name in {"currid", "userid", "currentuserid", "studentid", "currname"} and value:
-            return hashlib.sha256(value.encode("utf-8")).hexdigest()
+    """Optional local identity check (closed-source HTML inspection removed)."""
     return None

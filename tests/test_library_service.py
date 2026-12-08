@@ -1,218 +1,256 @@
+from __future__ import annotations
+
 import asyncio
 import json
-from urllib.parse import parse_qs
 
-import httpx
 import pytest
+from pydantic import SecretStr
 
-from upc_mcp.library_seat import LibraryError, LibrarySeatClient, LibraryUser, identity_hash
+from upc_mcp.errors import CLOSED_SOURCE_CODE
+from upc_mcp.library_seat import (
+    Building,
+    Floor,
+    Layout,
+    LibraryError,
+    LibraryUser,
+    Reservation,
+    ReservationResult,
+    Room,
+    Seat,
+    Settings,
+    TimeOption,
+    identity_hash,
+)
 from upc_mcp.library_service import LibraryService
 from upc_mcp.library_session import LibraryBookingLock, LibrarySession, LibraryStore
 
-USER = LibraryUser(id="synthetic-user-id", username="synthetic-username", name="Synthetic")
-TOKEN = "synthetic-seat-token"
+TOKEN = "synthetic-seat-token-secret"
 DATE = "2026-11-01"
+USER = LibraryUser(id="user-1", username="20200001", name="合成测试")
 
 
-def make_store(tmp_path):
+class FakeLibraryClient:
+    def __init__(self) -> None:
+        self.user_model = USER
+        self.user_exception: Exception | None = None
+        self.user_calls: list[str] = []
+        self.filters_exception: Exception | None = None
+        self.filters_dates = [DATE, "2026-11-02"]
+        self.filters_buildings = [Building("b1", "图书馆"), Building("b2", "东馆")]
+        self.room_names = {
+            "r1": "3F",
+            "r2": "4F",
+            "r3": "5F",
+            "r4": "东1F",
+            "r5": "东2F",
+        }
+        self.seat_name = "A01"
+        self.seat_enabled = True
+        self.seat_status = "FREE"
+        self.seat_local = False
+        self.reservations_items: list[Reservation] = []
+        self.reservations_empty_state: str | None = "data_null"
+        self.reservations_error: Exception | None = None
+        self.captcha: bool | None = False
+        self.book_calls = 0
+        self.book_error: Exception | None = None
+        self.book_append = True
+        self.book_location = "3F-A01"
+        self.book_status = "RESERVE"
+        self.book_room_id: str | None = None
+        self.book_seat_id: str | None = None
+        self.book_entered: asyncio.Event | None = None
+        self.book_block: asyncio.Event | None = None
+        self.user_entered: asyncio.Event | None = None
+        self.user_block: asyncio.Event | None = None
+        self.filters_entered: asyncio.Event | None = None
+        self.filters_block: asyncio.Event | None = None
+        self.exchange_calls: list[str] = []
+
+    async def exchange_app_token(self, app_token: str) -> str:
+        self.exchange_calls.append(app_token)
+        return "exchanged-seat-token"
+
+    async def user(self, token: str) -> LibraryUser:
+        self.user_calls.append(token)
+        if self.user_entered is not None:
+            self.user_entered.set()
+        if self.user_block is not None:
+            await self.user_block.wait()
+        if self.user_exception is not None:
+            raise self.user_exception
+        return self.user_model
+
+    async def filters(self, token: str) -> tuple[list[str], list[Building]]:
+        if self.filters_entered is not None:
+            self.filters_entered.set()
+        if self.filters_block is not None:
+            await self.filters_block.wait()
+        if self.filters_exception is not None:
+            raise self.filters_exception
+        return list(self.filters_dates), list(self.filters_buildings)
+
+    async def floors(self, token: str, building_id: str) -> list[Floor]:
+        return [Floor(floor_num=3, floor_name="三层")]
+
+    async def rooms(self, token: str, building_id: str, day: str) -> list[Room]:
+        ids = ["r4", "r5"] if building_id == "b2" else ["r1", "r2", "r3"]
+        return [Room(room_id=rid, name=self.room_names[rid], floor=3) for rid in ids]
+
+    async def layout(self, token: str, room_id: str, day: str) -> Layout:
+        return Layout(
+            rows=2,
+            cols=2,
+            seats=(
+                Seat(
+                    id="s1",
+                    name=self.seat_name or None,
+                    row=1,
+                    col=1,
+                    type="seat",
+                    enabled=self.seat_enabled,
+                    status=self.seat_status,
+                    local_only=self.seat_local,
+                ),
+                Seat(
+                    id="s2",
+                    name="A02",
+                    row=1,
+                    col=2,
+                    type="seat",
+                    enabled=True,
+                    status="FREE",
+                    local_only=False,
+                ),
+                Seat(
+                    id="s3",
+                    name="B01",
+                    row=2,
+                    col=1,
+                    type="seat",
+                    enabled=True,
+                    status="BOOKED",
+                    local_only=False,
+                ),
+            ),
+        )
+
+    async def start_times(self, token: str, seat_id: str, day: str) -> list[TimeOption]:
+        return [
+            TimeOption("t1", "08:00"),
+            TimeOption("t2", "09:00"),
+            TimeOption("now", "08:00"),
+        ]
+
+    async def end_times(
+        self, token: str, seat_id: str, day: str, start_id: str
+    ) -> list[TimeOption]:
+        return [TimeOption("e1", "10:00"), TimeOption("e2", "11:00")]
+
+    async def reservations(self, token: str) -> ReservationResult:
+        if self.reservations_error is not None:
+            raise self.reservations_error
+        if not self.reservations_items:
+            empty = self.reservations_empty_state or "data_null"
+            return ReservationResult(items=(), empty_state=empty)
+        return ReservationResult(items=tuple(self.reservations_items), empty_state=None)
+
+    async def settings(self, token: str) -> Settings:
+        return Settings(captcha_required=self.captcha)
+
+    async def free_book(
+        self,
+        token: str,
+        *,
+        user: LibraryUser,
+        day: str,
+        seat_id: str,
+        start_id: str,
+        end_id: str,
+    ) -> None:
+        self.book_calls += 1
+        if self.book_entered is not None:
+            self.book_entered.set()
+        if self.book_block is not None:
+            await self.book_block.wait()
+        if self.book_error is not None:
+            raise self.book_error
+        if self.book_append:
+            self.reservations_items.append(
+                Reservation(
+                    id="res-new",
+                    date=day,
+                    begin="08:00",
+                    end="10:00",
+                    location=self.book_location,
+                    status=self.book_status,
+                    room_id=self.book_room_id,
+                    seat_id=self.book_seat_id,
+                )
+            )
+
+
+def make_store(tmp_path) -> LibraryStore:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     return LibraryStore(tmp_path)
 
 
-def put_session(store: LibraryStore, user: LibraryUser = USER, token: str = TOKEN):
-    digest = identity_hash(user)
+def put_session(store: LibraryStore, token: str = TOKEN) -> LibrarySession:
+    digest = identity_hash(USER)
     session = LibrarySession(
-        token=token,
-        user_id=user.id,
-        username=user.username,
-        name=user.name,
+        token=SecretStr(token),
+        user_id=USER.id,
+        username=USER.username,
+        name=USER.name,
         identity_hash=digest,
         identity_stable=True,
         binding_id=digest,
         state="stored",
+        source="browser_seat_token",
     )
     store.replace(session)
     return session
 
 
-def ok(data):
-    return httpx.Response(200, json={"status": True, "data": data})
-
-
-def empty_reservations():
-    return {"status": True, "data": None}
-
-
-class FakeApi:
-    def __init__(self):
-        self.requests = []
-        self.reservations = []
-        self.book_calls = 0
-        self.book_entered = None
-        self.book_block = None
-        self.book_exception = None
-        self.book_response = None
-        self.book_append = True
-        self.captcha = False
-        self.seat_status = "FREE"
-        self.seat_enabled = "1"
-        self.seat_local = "0"
-        self.seat_name = "A01"
-        self.room_names = {"r1": "3F", "r2": "4F", "r3": "5F", "r4": "6F", "r5": "7F"}
-        self.book_status = "RESERVE"
-        self.book_extra = {}
-        self.book_location = "3F-A01"
-        self.reservations_response = None
-        self.filters_response = None
-        self.user = USER
-        self.user_exception = None
-
-    async def __call__(self, request: httpx.Request):
-        self.requests.append(request)
-        path = request.url.path
-        if path == "/rest/v2/user":
-            if self.user_exception:
-                raise self.user_exception
-            return ok(
-                {"id": self.user.id, "username": self.user.username, "name": self.user.name}
-            )
-        if path == "/rest/ssoAuth":
-            return ok({"token": "exchanged-seat-token"})
-        if path == "/rest/v2/free/filters":
-            if self.filters_response is not None:
-                return self.filters_response
-            return ok(
-                {
-                    "dates": [DATE, "2026-11-02"],
-                    "buildings": [["b1", "图书馆"], {"id": "b2", "name": "东馆"}],
-                }
-            )
-        if path.startswith("/rest/v2/room/floors/"):
-            return ok([{"floorNum": 3, "floorName": "三层"}])
-        if path.startswith("/rest/v2/room/stats2/"):
-            if "/b2/" in path:
-                room_ids = ["r4", "r5"]
-            else:
-                room_ids = ["r1", "r2", "r3"]
-            return ok(
-                [
-                    {"roomId": room_id, "room": self.room_names[room_id], "floor": 3}
-                    for room_id in room_ids
-                ]
-            )
-        if path.startswith("/rest/v2/room/layoutByDate/"):
-            return ok(
-                {
-                    "rows": 2,
-                    "cols": 2,
-                    "layout": {
-                        "1001": {
-                            "id": "s1",
-                            "name": self.seat_name,
-                            "type": "seat",
-                            "enabled": self.seat_enabled,
-                            "status": self.seat_status,
-                            "local": self.seat_local,
-                        },
-                        "1002": {
-                            "id": "s2",
-                            "name": "A02",
-                            "type": "seat",
-                            "enabled": "1",
-                            "status": "FREE",
-                            "local": "0",
-                        },
-                        "2001": {
-                            "id": "s3",
-                            "name": "B01",
-                            "type": "seat",
-                            "enabled": "1",
-                            "status": "BOOKED",
-                            "local": "0",
-                        },
-                    },
-                }
-            )
-        if path.startswith("/rest/v2/startTimesForSeat/"):
-            return ok(
-                {
-                    "startTimes": [
-                        {"id": "t1", "value": "08:00"},
-                        {"id": "t2", "value": "09:00"},
-                        {"id": "now", "value": "08:00"},
-                    ]
-                }
-            )
-        if path.startswith("/rest/v2/endTimesForSeat/"):
-            return ok(
-                {
-                    "endTimes": [
-                        {"id": "e1", "value": "10:00"},
-                        {"id": "e2", "value": "11:00"},
-                    ]
-                }
-            )
-        if path == "/rest/v2/user/reservations":
-            if self.reservations_response is not None:
-                return self.reservations_response
-            return ok(self.reservations or None)
-        if path == "/rest/v2/settings":
-            return ok({"isCaptchaOpen": "1" if self.captcha else "0"})
-        if path == "/rest/v2/freeBook":
-            self.book_calls += 1
-            if self.book_entered is not None:
-                self.book_entered.set()
-            if self.book_block is not None:
-                await self.book_block.wait()
-            if self.book_exception is not None:
-                raise self.book_exception
-            if self.book_response is not None:
-                return self.book_response
-            form = {
-                key: values[0]
-                for key, values in parse_qs(request.content.decode()).items()
-            }
-            if self.book_append:
-                self.reservations.append(
-                    {
-                        "id": "res-new",
-                        "date": form["date"],
-                        "begin": "08:00",
-                        "end": "10:00",
-                        "location": self.book_location,
-                        "stat": self.book_status,
-                        **self.book_extra,
-                    }
-                )
-            return ok(None)
-        return httpx.Response(404, text="synthetic unknown path")
-
-
-def service_for(tmp_path, api: FakeApi):
+def service_for(tmp_path, api: FakeLibraryClient | None = None) -> LibraryService:
     store = make_store(tmp_path)
     put_session(store)
-    return LibraryService(store, LibrarySeatClient(transport=httpx.MockTransport(api)))
+    return LibraryService(store, client=api or FakeLibraryClient())
+
+
+def test_real_library_service_fails_closed(tmp_path):
+    store = make_store(tmp_path)
+    put_session(store)
+    service = LibraryService(store)
+
+    async def scenario():
+        with pytest.raises(LibraryError) as error:
+            await service.filters()
+        assert error.value.code == CLOSED_SOURCE_CODE
+
+    asyncio.run(scenario())
 
 
 def test_query_surface_uses_real_ids_and_pagination(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
         filters = await service.filters()
-        assert filters["status"] == "ok"
-        assert filters["dates"] == [DATE, "2026-11-02"]
-        assert filters["captcha_required"] is False
+        assert filters["buildings"] == [
+            {"building_id": "b1", "name": "图书馆"},
+            {"building_id": "b2", "name": "东馆"},
+        ]
 
-        rooms = await service.rooms("b1", DATE, limit=2)
-        assert rooms["status"] == "ok"
+        rooms = await service.rooms("b1", DATE, offset=1, limit=2)
+        assert [item["room_id"] for item in rooms["rooms"]] == ["r2", "r3"]
         assert rooms["total"] == 3
         assert rooms["returned"] == 2
-        assert rooms["truncated"] is True
-        assert rooms["rooms"][0]["floor_name"] == "三层"
 
-        seats = await service.seats("r1", DATE, only_available=True)
+        seats = await service.seats("r1", DATE)
+        assert seats["layout_total"] == 3
+        assert seats["total"] == 3
         assert seats["available_total"] == 2
-        assert {item["seat_id"] for item in seats["seats"]} == {"s1", "s2"}
 
         options = await service.times("s1", DATE)
         assert [item["id"] for item in options["starts"]] == ["t1", "t2", "now"]
@@ -224,19 +262,12 @@ def test_query_surface_uses_real_ids_and_pagination(tmp_path):
         assert reservations["status"] == "empty"
         assert reservations["empty_state"] == "data_null"
 
-        assert all(
-            request.headers["authorization"] == TOKEN for request in api.requests
-        )
-        assert all(
-            request.url.params.get("token") == TOKEN for request in api.requests
-        )
-
     asyncio.run(scenario())
 
 
 def test_missing_current_reservation_data_is_schema_error(tmp_path):
-    api = FakeApi()
-    api.reservations_response = httpx.Response(200, json={"status": True})
+    api = FakeLibraryClient()
+    api.reservations_error = LibraryError("schema_changed", "bad schema")
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -248,8 +279,8 @@ def test_missing_current_reservation_data_is_schema_error(tmp_path):
 
 
 def test_auth_expiry_marks_session_and_does_not_retry(tmp_path):
-    api = FakeApi()
-    api.reservations_response = httpx.Response(200, json={"code": 12})
+    api = FakeLibraryClient()
+    api.reservations_error = LibraryError("auth_expired", "expired")
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -262,11 +293,10 @@ def test_auth_expiry_marks_session_and_does_not_retry(tmp_path):
 
     asyncio.run(scenario())
     assert service.store.load().state == "auth_expired"
-    assert len(api.requests) == 1
 
 
 def test_book_success_is_confirmed_by_new_reservation(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -282,9 +312,6 @@ def test_book_success_is_confirmed_by_new_reservation(tmp_path):
         assert result["verified"] is True
         assert result["reservation"]["reservation_id"] == "res-new"
         assert api.book_calls == 1
-        assert not any(
-            "cancel" in request.url.path for request in api.requests
-        )
         receipts = json.loads(service.receipts_path.read_text(encoding="utf-8"))
         assert list(receipts["records"].values())[0]["status"] == "success"
 
@@ -292,16 +319,16 @@ def test_book_success_is_confirmed_by_new_reservation(tmp_path):
 
 
 def test_identical_existing_reservation_is_not_resubmitted(tmp_path):
-    api = FakeApi()
-    api.reservations = [
-        {
-            "id": "res-existing",
-            "date": DATE,
-            "begin": "08:00",
-            "end": "10:00",
-            "location": "3F-A01",
-            "stat": "RESERVE",
-        }
+    api = FakeLibraryClient()
+    api.reservations_items = [
+        Reservation(
+            id="res-existing",
+            date=DATE,
+            begin="08:00",
+            end="10:00",
+            location="3F-A01",
+            status="RESERVE",
+        )
     ]
     service = service_for(tmp_path, api)
 
@@ -321,16 +348,16 @@ def test_identical_existing_reservation_is_not_resubmitted(tmp_path):
 
 
 def test_overlapping_existing_reservation_blocks_write(tmp_path):
-    api = FakeApi()
-    api.reservations = [
-        {
-            "id": "res-existing",
-            "date": DATE,
-            "begin": "09:00",
-            "end": "11:00",
-            "location": "A02",
-            "stat": "RESERVE",
-        }
+    api = FakeLibraryClient()
+    api.reservations_items = [
+        Reservation(
+            id="res-existing",
+            date=DATE,
+            begin="09:00",
+            end="11:00",
+            location="A02",
+            status="RESERVE",
+        )
     ]
     service = service_for(tmp_path, api)
 
@@ -350,7 +377,7 @@ def test_overlapping_existing_reservation_blocks_write(tmp_path):
 
 
 def test_captcha_blocks_before_any_post(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     api.captcha = True
     service = service_for(tmp_path, api)
 
@@ -371,7 +398,7 @@ def test_captcha_blocks_before_any_post(tmp_path):
 
 
 def test_seat_without_stable_name_blocks_before_any_post(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     api.seat_name = ""
     service = service_for(tmp_path, api)
 
@@ -392,7 +419,7 @@ def test_seat_without_stable_name_blocks_before_any_post(tmp_path):
 
 
 def test_now_start_is_rejected_before_any_post(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -412,7 +439,7 @@ def test_now_start_is_rejected_before_any_post(tmp_path):
 
 
 def test_same_room_name_in_two_rooms_keeps_pending(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     api.room_names["r2"] = "3F"
     service = service_for(tmp_path, api)
 
@@ -432,16 +459,16 @@ def test_same_room_name_in_two_rooms_keeps_pending(tmp_path):
 
 
 def test_terminal_identical_reservation_is_not_already_booked(tmp_path):
-    api = FakeApi()
-    api.reservations = [
-        {
-            "id": "res-cancelled",
-            "date": DATE,
-            "begin": "08:00",
-            "end": "10:00",
-            "location": "3F-A01",
-            "stat": "CANCEL",
-        }
+    api = FakeLibraryClient()
+    api.reservations_items = [
+        Reservation(
+            id="res-cancelled",
+            date=DATE,
+            begin="08:00",
+            end="10:00",
+            location="3F-A01",
+            status="CANCEL",
+        )
     ]
     service = service_for(tmp_path, api)
 
@@ -461,7 +488,7 @@ def test_terminal_identical_reservation_is_not_already_booked(tmp_path):
 
 
 def test_new_terminal_record_does_not_count_as_booked(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     api.book_status = "CANCEL"
     service = service_for(tmp_path, api)
 
@@ -481,9 +508,10 @@ def test_new_terminal_record_does_not_count_as_booked(tmp_path):
 
 
 def test_exact_room_and_seat_ids_confirm_ambiguous_location(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     api.book_location = "A010"
-    api.book_extra = {"roomId": "r1", "seatId": "s1"}
+    api.book_room_id = "r1"
+    api.book_seat_id = "s1"
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -502,18 +530,18 @@ def test_exact_room_and_seat_ids_confirm_ambiguous_location(tmp_path):
 
 
 def test_existing_reservation_with_exact_ids_is_already_booked(tmp_path):
-    api = FakeApi()
-    api.reservations = [
-        {
-            "id": "res-existing",
-            "date": DATE,
-            "begin": "08:00",
-            "end": "10:00",
-            "location": "A010",
-            "stat": "RESERVE",
-            "roomId": "r1",
-            "seatId": "s1",
-        }
+    api = FakeLibraryClient()
+    api.reservations_items = [
+        Reservation(
+            id="res-existing",
+            date=DATE,
+            begin="08:00",
+            end="10:00",
+            location="A010",
+            status="RESERVE",
+            room_id="r1",
+            seat_id="s1",
+        )
     ]
     service = service_for(tmp_path, api)
 
@@ -533,16 +561,16 @@ def test_existing_reservation_with_exact_ids_is_already_booked(tmp_path):
 
 
 def test_same_date_time_other_room_reservation_blocks(tmp_path):
-    api = FakeApi()
-    api.reservations = [
-        {
-            "id": "res-other-room",
-            "date": DATE,
-            "begin": "08:00",
-            "end": "10:00",
-            "location": "4F-A02",
-            "stat": "RESERVE",
-        }
+    api = FakeLibraryClient()
+    api.reservations_items = [
+        Reservation(
+            id="res-other-room",
+            date=DATE,
+            begin="08:00",
+            end="10:00",
+            location="4F-A02",
+            status="RESERVE",
+        )
     ]
     service = service_for(tmp_path, api)
 
@@ -563,16 +591,16 @@ def test_same_date_time_other_room_reservation_blocks(tmp_path):
 
 def test_a01_a010_and_adjacent_suffix_are_not_already_booked(tmp_path):
     for location in ("3F-A010", "3F-A01-1"):
-        api = FakeApi()
-        api.reservations = [
-            {
-                "id": "res-other",
-                "date": DATE,
-                "begin": "08:00",
-                "end": "10:00",
-                "location": location,
-                "stat": "RESERVE",
-            }
+        api = FakeLibraryClient()
+        api.reservations_items = [
+            Reservation(
+                id="res-other",
+                date=DATE,
+                begin="08:00",
+                end="10:00",
+                location=location,
+                status="RESERVE",
+            )
         ]
         service = service_for(tmp_path / location.replace("-", "_"), api)
 
@@ -592,8 +620,8 @@ def test_a01_a010_and_adjacent_suffix_are_not_already_booked(tmp_path):
 
 
 def test_unselectable_seat_blocks_before_any_post(tmp_path):
-    api = FakeApi()
-    api.seat_local = "1"
+    api = FakeLibraryClient()
+    api.seat_local = True
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -612,8 +640,10 @@ def test_unselectable_seat_blocks_before_any_post(tmp_path):
 
 
 def test_http_500_is_pending_and_second_call_does_not_resend(tmp_path):
-    api = FakeApi()
-    api.book_response = httpx.Response(500)
+    api = FakeLibraryClient()
+    api.book_error = LibraryError(
+        "upstream_error", "http 500", details={"http_status": 500}
+    )
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -646,8 +676,10 @@ def test_http_500_is_pending_and_second_call_does_not_resend(tmp_path):
 
 
 def test_timeout_is_pending_and_not_retried(tmp_path):
-    api = FakeApi()
-    api.book_exception = httpx.ReadTimeout("synthetic timeout")
+    api = FakeLibraryClient()
+    api.book_error = LibraryError(
+        "upstream_error", "timeout", details={"timeout": True}
+    )
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -667,7 +699,7 @@ def test_timeout_is_pending_and_not_retried(tmp_path):
 
 
 def test_success_response_without_matching_reservation_is_pending(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     api.book_append = False
     service = service_for(tmp_path, api)
 
@@ -688,8 +720,8 @@ def test_success_response_without_matching_reservation_is_pending(tmp_path):
 
 
 def test_non_json_and_unknown_business_code_are_pending(tmp_path):
-    api = FakeApi()
-    api.book_response = httpx.Response(200, text="not-json")
+    api = FakeLibraryClient()
+    api.book_error = LibraryError("schema_changed", "not json")
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -705,8 +737,8 @@ def test_non_json_and_unknown_business_code_are_pending(tmp_path):
 
     asyncio.run(scenario())
 
-    api2 = FakeApi()
-    api2.book_response = httpx.Response(200, json={"code": 99})
+    api2 = FakeLibraryClient()
+    api2.book_error = LibraryError("upstream_unknown", "unknown code 99")
     service2 = service_for(tmp_path / "second", api2)
 
     async def scenario2():
@@ -724,8 +756,8 @@ def test_non_json_and_unknown_business_code_are_pending(tmp_path):
 
 
 def test_business_rejection_clears_receipt(tmp_path):
-    api = FakeApi()
-    api.book_response = httpx.Response(200, json={"status": False})
+    api = FakeLibraryClient()
+    api.book_error = LibraryError("business_rejected", "rejected")
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -746,7 +778,7 @@ def test_business_rejection_clears_receipt(tmp_path):
 
 
 def test_corrupt_receipt_refuses_write_but_queries_still_work(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
     service.receipts_path.write_bytes(b"not-json")
     original = service.receipts_path.read_bytes()
@@ -771,7 +803,7 @@ def test_corrupt_receipt_refuses_write_but_queries_still_work(tmp_path):
 
 
 def test_receipt_is_written_before_the_post(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -797,7 +829,7 @@ def test_receipt_is_written_before_the_post(tmp_path):
 
 
 def test_cancelled_booking_keeps_lock_until_post_finishes(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -839,7 +871,7 @@ def test_cancelled_booking_keeps_lock_until_post_finishes(tmp_path):
 
 
 def test_cancelled_while_waiting_for_file_lock_releases_late_acquire(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -858,7 +890,6 @@ def test_cancelled_while_waiting_for_file_lock_releases_late_acquire(tmp_path):
         await asyncio.to_thread(holder.release)
         with pytest.raises(asyncio.CancelledError):
             await first
-        # Cancellation during acquire must not start the write path.
         assert api.book_calls == 0
         assert not service.receipts_path.exists()
         second = await asyncio.wait_for(
@@ -878,25 +909,16 @@ def test_cancelled_while_waiting_for_file_lock_releases_late_acquire(tmp_path):
 
 
 def test_clear_during_read_discards_result(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
-        started = asyncio.Event()
-        release = asyncio.Event()
-        original = api.__call__
-
-        async def blocking(request):
-            if request.url.path == "/rest/v2/free/filters":
-                started.set()
-                await release.wait()
-            return await original(request)
-
-        service.client = LibrarySeatClient(transport=httpx.MockTransport(blocking))
+        api.filters_entered = asyncio.Event()
+        api.filters_block = asyncio.Event()
         task = asyncio.create_task(service.filters())
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(api.filters_entered.wait(), 2)
         service.store.clear()
-        release.set()
+        api.filters_block.set()
         with pytest.raises(LibraryError) as error:
             await task
         assert error.value.code == "auth_required"
@@ -906,25 +928,16 @@ def test_clear_during_read_discards_result(tmp_path):
 
 
 def test_clear_during_adoption_rejects_late_token(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
-        started = asyncio.Event()
-        release = asyncio.Event()
-        original = api.__call__
-
-        async def blocking(request):
-            if request.url.path == "/rest/v2/user":
-                started.set()
-                await release.wait()
-            return await original(request)
-
-        service.client = LibrarySeatClient(transport=httpx.MockTransport(blocking))
+        api.user_entered = asyncio.Event()
+        api.user_block = asyncio.Event()
         task = asyncio.create_task(service.adopt_seat_token("new-token"))
-        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(api.user_entered.wait(), 2)
         service.store.clear()
-        release.set()
+        api.user_block.set()
         with pytest.raises(LibraryError) as error:
             await task
         assert error.value.code == "auth_required"
@@ -934,17 +947,16 @@ def test_clear_during_adoption_rejects_late_token(tmp_path):
 
 
 def test_rebind_requires_explicit_flag_and_stable_identity(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
     other = LibraryUser(id="other-id", username="other-user", name="Other")
 
     async def scenario():
-        # Same identity refreshes the token without rebind.
         refreshed = await service.adopt_seat_token("refreshed-token")
         assert refreshed["status"] == "ok"
         assert service.store.load().token.get_secret_value() == "refreshed-token"
 
-        api.user = other
+        api.user_model = other
         with pytest.raises(LibraryError) as blocked:
             await service.adopt_seat_token("other-token")
         assert blocked.value.code == "already_bound"
@@ -960,27 +972,22 @@ def test_rebind_requires_explicit_flag_and_stable_identity(tmp_path):
 
 
 def test_exchange_app_token_uses_post_and_verifies_identity(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
     async def scenario():
         result = await service.adopt_app_token("synthetic-app-token")
         assert result["status"] == "ok"
         assert service.store.load().token.get_secret_value() == "exchanged-seat-token"
-        exchange = next(
-            request for request in api.requests if request.url.path == "/rest/ssoAuth"
-        )
-        assert exchange.method == "POST"
-        assert exchange.headers["authorization"] == "synthetic-app-token"
-        assert exchange.url.params.get("token") == "synthetic-app-token"
-        assert parse_qs(exchange.content.decode())["token"] == ["synthetic-app-token"]
+        assert api.exchange_calls == ["synthetic-app-token"]
+        assert api.user_calls[-1] == "exchanged-seat-token"
 
     asyncio.run(scenario())
 
 
 def test_identity_mismatch_blocks_query_and_write(tmp_path):
-    api = FakeApi()
-    api.user = LibraryUser(id="other-id", username="other-user", name="Other")
+    api = FakeLibraryClient()
+    api.user_model = LibraryUser(id="other-id", username="other-user", name="Other")
     service = service_for(tmp_path, api)
 
     async def scenario():
@@ -1002,26 +1009,32 @@ def test_identity_mismatch_blocks_query_and_write(tmp_path):
 
 
 def test_unknown_post_result_can_be_confirmed_by_read_only_verification(tmp_path):
-    api = FakeApi()
+    api = FakeLibraryClient()
     service = service_for(tmp_path, api)
 
-    async def handler(request):
-        if request.url.path == "/rest/v2/freeBook":
-            api.book_calls += 1
-            api.reservations.append(
-                {
-                    "id": "res-after-timeout",
-                    "date": DATE,
-                    "begin": "08:00",
-                    "end": "10:00",
-                    "location": "3F-A01",
-                    "stat": "RESERVE",
-                }
+    async def slow_confirm_free_book(
+        token: str,
+        *,
+        user: LibraryUser,
+        day: str,
+        seat_id: str,
+        start_id: str,
+        end_id: str,
+    ) -> None:
+        api.book_calls += 1
+        api.reservations_items.append(
+            Reservation(
+                id="res-after-timeout",
+                date=day,
+                begin="08:00",
+                end="10:00",
+                location="3F-A01",
+                status="RESERVE",
             )
-            raise httpx.ReadTimeout("synthetic timeout")
-        return await api(request)
+        )
+        raise LibraryError("upstream_error", "timeout", details={"timeout": True})
 
-    service.client = LibrarySeatClient(transport=httpx.MockTransport(handler))
+    api.free_book = slow_confirm_free_book
 
     async def scenario():
         result = await service.book(
@@ -1055,8 +1068,10 @@ def test_dpapi_hides_token_and_identity(tmp_path):
 
 
 def test_error_payload_never_contains_token(tmp_path):
-    api = FakeApi()
-    api.book_response = httpx.Response(500)
+    api = FakeLibraryClient()
+    api.book_error = LibraryError(
+        "upstream_error", "http 500", details={"http_status": 500}
+    )
     service = service_for(tmp_path, api)
 
     async def scenario():

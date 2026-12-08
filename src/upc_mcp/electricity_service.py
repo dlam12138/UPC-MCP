@@ -102,10 +102,10 @@ class ElectricityService:
     @staticmethod
     def _source() -> dict[str, Any]:
         return {
-            "system": "dfcz",
-            "protocol": "aspnet_webforms_html",
-            "transport": "http",
-            "authentication": "anonymous_public_form",
+            "system": "dorm_power",
+            "protocol": "closed_source",
+            "transport": "disabled",
+            "authentication": "closed_source",
             "redirects_followed": False,
             "retries": 0,
             "cache": "none",

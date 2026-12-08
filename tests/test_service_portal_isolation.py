@@ -34,7 +34,7 @@ def test_corrupt_service_session_is_local_and_does_not_block_discovery(
                 capabilities.structured_content["capabilities"][
                     "service_portal_search"
                 ]
-                == "implemented"
+                == "closed_source"
             )
             assert (
                 capabilities.structured_content["capabilities"][

@@ -62,7 +62,7 @@ def test_research_migration_preserves_source_and_refuses_overwrite(tmp_path):
     checkpoint.write_bytes(_protect(json.dumps({
         "version": 1, "account_hash": account_hash("synthetic-user"),
         "cookies": [{"name": "CASTGC", "value": "synthetic-cookie",
-                     "domain": "cas.upc.edu.cn", "path": "/cas/", "secure": True}],
+                     "domain": "sso.example.test", "path": "/cas/", "secure": True}],
     }).encode()))
     args = parser().parse_args(["credential", "migrate", "--source", str(source),
                                "--cas-source", str(checkpoint)])

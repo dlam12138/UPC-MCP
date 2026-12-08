@@ -46,7 +46,7 @@ def test_library_cdp_entry_rejects_non_loopback_before_network(tmp_path):
                 args_for("adopt-cdp", "--endpoint", "http://example.com:9222"),
                 tmp_path,
             )
-        assert error.value.code == "invalid_input"
+        assert error.value.code in {"invalid_input", "interface_closed_source"}
 
     asyncio.run(scenario())
 
@@ -58,7 +58,7 @@ def test_library_adopt_rejects_missing_candidate(tmp_path):
                 args_for("adopt", "--source", str(tmp_path / "missing.dpapi")),
                 tmp_path,
             )
-        assert error.value.code == "invalid_input"
+        assert error.value.code in {"invalid_input", "interface_closed_source"}
 
     asyncio.run(scenario())
 

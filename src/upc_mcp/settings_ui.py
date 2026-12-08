@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from .auto_auth.coordinator import create_auto_auth
 from .auto_auth.errors import AutoAuthError
+from .errors import CLOSED_SOURCE_CODE, CLOSED_SOURCE_MESSAGE
 
 ASSETS = Path(__file__).with_name("settings_assets")
 MAX_BODY = 8192
@@ -94,7 +95,7 @@ class SettingsApplication:
         self.auto_auth.configure(username.strip(), password, expected=expected)
         return {
             "status": "ok",
-            "message": "账号已加密保存；余额查询自动使用该账号的学号，无需另行配置。",
+            "message": "账号已加密保存；当前版本涉及校内接口的在线查询已按安全要求闭源停用。",
         }
 
     def clear(self, body: dict) -> dict:
@@ -205,6 +206,7 @@ class SettingsApplication:
                 "cas_captcha_required": "学校要求验证码，请完成官方交互。",
                 "cas_second_factor_required": "学校要求二次验证，请完成官方交互。",
                 "recovery_backoff": "最近一次连接未成功，正在短暂等待，请稍后重试。",
+                CLOSED_SOURCE_CODE: CLOSED_SOURCE_MESSAGE,
             }
             raise SettingsError(code, messages.get(
                 code, "连接未完成，请稍后重试或检查学校网络和账号设置。"

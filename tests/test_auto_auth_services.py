@@ -32,7 +32,13 @@ def make_session(system, binding, **changes):
     )
     if system == "shiguang":
         session = ShiguangSession(
-            cookies=[Cookie(name="SESSION", value="synthetic-session", domain="dekt.upc.edu.cn")],
+            cookies=[
+                Cookie(
+                    name="SESSION",
+                    value="synthetic-session",
+                    domain="activity.example.test",
+                )
+            ],
             **values,
         )
     elif system == "library":
@@ -43,7 +49,7 @@ def make_session(system, binding, **changes):
     else:
         session = TimetableSession(
             cookies=[TimetableCookie(
-                name="eai-sess", value="synthetic-session", domain="app.upc.edu.cn",
+                name="eai-sess", value="synthetic-session", domain="campus.example.test",
             )], **values,
         )
     return session.model_copy(update=changes)
@@ -349,7 +355,7 @@ def test_shiguang_legacy_conditional_sso_survives_without_unified_credentials(
         credential_generation=None, state="auth_expired",
     )
     legacy.cookies.append(Cookie(
-        name="CASTGC", value="synthetic-cas-cookie", domain="cas.upc.edu.cn", path="/cas/",
+        name="CASTGC", value="synthetic-cas-cookie", domain="sso.example.test", path="/cas/",
     ))
     case.store.replace(legacy)
     case.auto.credentials.clear()
